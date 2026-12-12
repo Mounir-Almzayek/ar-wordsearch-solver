@@ -39,7 +39,7 @@ def test_reference_clarity_rejects_crop_and_opaque_cover(reference):
     clipped[0, 0] = -1
     assert not gate.update(grid, (cells, cells), clipped, grid.shape, stable=True).ready
     covered = grid.copy()
-    covered[:grid.shape[0] // 4] = 130
+    covered[: grid.shape[0] // 4] = 130
     for _ in range(4):
         result = gate.update(covered, (cells, cells), corners, grid.shape, stable=True)
     assert not result.ready

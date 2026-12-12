@@ -43,8 +43,13 @@ def annotate(source: Path, output: Path, rows: int, cols: int, every: int) -> No
                     for number, point in enumerate(clicks, 1):
                         cv2.circle(view, point, 4, (0, 255, 255), -1)
                         cv2.putText(
-                            view, str(number), point, cv2.FONT_HERSHEY_SIMPLEX,
-                            0.6, (0, 255, 255), 1,
+                            view,
+                            str(number),
+                            point,
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.6,
+                            (0, 255, 255),
+                            1,
                         )
                     cv2.imshow(WINDOW, view)
                     key = cv2.waitKey(20) & 0xFF
@@ -121,10 +126,13 @@ def evaluate(
                 error = float(np.sqrt(np.mean(np.sum((pose.corners_f - truth) ** 2, axis=1))))
             records.append(
                 {
-                    "frame_id": index, "annotated": index in labels,
+                    "frame_id": index,
+                    "annotated": index in labels,
                     "present": truth is not None if index in labels else None,
-                    "oracle_initialization": oracle, "pose_valid": valid,
-                    "corner_rmse_px": error, "duration_ms": elapsed,
+                    "oracle_initialization": oracle,
+                    "pose_valid": valid,
+                    "corner_rmse_px": error,
+                    "duration_ms": elapsed,
                     "reason": pose.reason if pose is not None else "waiting_for_initialization",
                 }
             )

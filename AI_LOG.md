@@ -8,4 +8,6 @@
 
 | 2026-12-12 | T4 / Mounir | Robustness v2 | ChatGPT drafted the T4 session adapter, structure-aware photometry, camera lab, and additional synthetic tests/benchmarks. | Draft for human review; no other task implemented; explicit clear-grid input and thresholds require real validation. | Diagnostic run 48990286496: 33 passed, 600 synthetic frames; see docs/tracking/experiments.md. Camera not tested. |
 
+| 2026-12-12 | T4 / Mounir | Robustness v3 | ChatGPT drafted automatic clarity and reader gating, hybrid ORB/LK recovery, orientation disambiguation, original-image benchmarks and real-video annotation/evaluation tools. | Provisional thresholds, no physical camera validation; user must review and understand code. | Run 48993462136: 39 tests and controlled calibration/replay/session evidence; docs/tracking/experiments.md. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.
