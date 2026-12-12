@@ -91,3 +91,19 @@ def test_scheduler_counts_actual_detection_calls():
     assert policy.state is TrackingState.TRACK
     assert policy.detections == 4
     assert policy.detection_ratio <= 0.2
+
+
+def test_low_feature_refresh_is_rate_limited_while_tracking():
+    policy = TrackingPolicy()
+    for frame_id in range(100):
+        request = policy.request(frame_id, needs_refresh=True)
+        if request.detect:
+            policy.record_detection(frame_id)
+        policy.observe(
+            StateInput(
+                pose_valid=True, detection_valid=request.detect, stable=True, matrix_ready=True
+            )
+        )
+    assert policy.state is TrackingState.TRACK
+    assert policy.detections == 10
+    assert policy.detection_ratio <= 0.2

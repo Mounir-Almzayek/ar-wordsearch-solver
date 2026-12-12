@@ -16,3 +16,6 @@ T4-local value objects are adapters, not replacements for the documented shared 
 
 ## Calibration
 All default thresholds are starting hypotheses, not official or measured values. Sparse flow is unsuitable for abrupt scene cuts; re-detection is necessary. A highly similar replacement puzzle cannot reliably be distinguished by visual heuristics alone; use independent stable letter evidence. Real blur/lighting/occlusion thresholds and min cell/max tilt require representative camera experiments.
+
+## Content version guard
+ContentLifecycle provides a local puzzle_id/revision token; it does not store search results or render overlays. The integration owner calls mark_lost on invalid pose, observes identity status, clears voter/reference on confirmed swap, and only accepts a stable matrix with the current puzzle_id. Initial content requires an explicitly verified clear bootstrap. A cached result may render only when its token matches the current version and pose/mask are valid. Word-list changes remain the integration owner's responsibility and must also invalidate search results. Quality-based detector refresh is rate-limited while pose is valid; failure recovery has a separate retry interval.

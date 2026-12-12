@@ -77,8 +77,17 @@ class PolicyConfig:
 
     refresh_interval: int = 45
     retry_interval: int = 3
+    quality_refresh_interval: int = 10
     identity_probe_interval: int = 10
 
     def __post_init__(self) -> None:
-        if min(self.refresh_interval, self.retry_interval, self.identity_probe_interval) < 1:
+        intervals = (
+            self.refresh_interval,
+            self.retry_interval,
+            self.quality_refresh_interval,
+            self.identity_probe_interval,
+        )
+        if min(intervals) < 1:
             raise ValueError("Intervals must be positive")
+        if self.quality_refresh_interval < 5 or self.refresh_interval < 5:
+            raise ValueError("Valid tracking refresh must be rate-limited")

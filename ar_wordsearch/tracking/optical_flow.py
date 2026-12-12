@@ -5,7 +5,7 @@ import numpy as np
 
 from .config import TrackingConfig
 from .models import Correspondences, GrayImage, Matrix, Points, PoseEstimate
-from .pose import estimate_pose, project_points, valid_quad
+from .pose import estimate_pose, project_points, quad_area, valid_quad
 
 
 def _check_gray(image: GrayImage) -> None:
@@ -70,6 +70,12 @@ class OpticalFlowTracker:
             if len(points) < self.config.min_points:
                 return PoseEstimate.failure("too_few_seed_points")
             grid = project_points(inverse, points)
+            area = abs(quad_area(corners_g))
+            if area <= 0:
+                return PoseEstimate.failure("invalid_canonical_quad")
+            coverage = float(cv2.contourArea(cv2.convexHull(grid))) / area
+            if coverage < self.config.min_coverage:
+                return PoseEstimate.failure("poor_seed_coverage")
         except (ValueError, cv2.error, np.linalg.LinAlgError):
             return PoseEstimate.failure("initialization_failed")
         self._previous = gray.copy()

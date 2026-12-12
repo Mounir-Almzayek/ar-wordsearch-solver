@@ -78,6 +78,10 @@ def estimate_pose(
         coverage = float(cv2.contourArea(hull)) / source_area
         if coverage < cfg.min_coverage:
             return PoseEstimate.failure("poor_spatial_coverage"), empty
+        # A projective horizon inside a convex grid makes its interior invalid.
+        w = corners_g @ matrix[2, :2] + matrix[2, 2]
+        if not (np.all(w > 0) or np.all(w < 0)):
+            return PoseEstimate.failure("projective_horizon"), empty
         corners = project_points(matrix, corners_g)
         projected = project_points(matrix, pairs.grid[inliers])
         error = float(np.median(np.linalg.norm(projected - pairs.frame[inliers], axis=1)))

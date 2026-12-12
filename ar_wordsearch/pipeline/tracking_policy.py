@@ -35,11 +35,15 @@ class TrackingPolicy:
             raise ValueError("Frame id must be nonnegative")
         cfg = self.config
         since = frame_id - self._last_detection if self._last_detection is not None else None
-        retry = since is None or since >= cfg.retry_interval
         search = self.state is TrackingState.SEARCH
         lost = self.state is TrackingState.LOST
-        due = search or needs_refresh or since is None or since >= cfg.refresh_interval
-        detect = not lost and retry and due
+        if search:
+            detect = since is None or since >= cfg.retry_interval
+        elif lost:
+            detect = False
+        else:
+            interval = cfg.quality_refresh_interval if needs_refresh else cfg.refresh_interval
+            detect = since is None or since >= interval
         tracking = not (search or lost)
         probe_due = (
             self._last_probe is None or frame_id - self._last_probe >= cfg.identity_probe_interval
