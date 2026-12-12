@@ -51,9 +51,7 @@ def true_pose(index: int, total: int, scenario: str) -> tuple[np.ndarray, np.nda
     phase = 2 * np.pi * index / total
     angle = phase if scenario == "motion" else 0.0
     scale = 0.85 + 0.08 * np.sin(phase) if scenario == "motion" else 0.85
-    rotation = np.array(
-        [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
-    )
+    rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
     corners = (source - end / 2) @ rotation.T * scale
     if scenario == "motion":
         corners[0] += [15 * np.sin(phase), 12 * np.cos(phase)]
@@ -152,7 +150,8 @@ def summarize(records: list[dict]) -> dict:
     return {
         "scenario": records[0]["scenario"],
         "frames": len(records),
-        "oracle_detection_ratio_pct": 100 * sum(r["oracle_detection"] for r in records)
+        "oracle_detection_ratio_pct": 100
+        * sum(r["oracle_detection"] for r in records)
         / len(records),
         "valid_pose_ratio_pct": 100 * sum(r["pose_valid"] for r in records) / len(records),
         "median_t4_ms": median_ms,
