@@ -32,10 +32,12 @@ jobs:
       - name: Lint
         run: python -m ruff check .
       - name: Formatting
-        run: python -m ruff format --check .
+        run: python -m ruff format --diff .
       - name: Compile
+        if: always()
         run: python -m compileall -q ar_wordsearch
       - name: Tests
+        if: always()
         shell: bash
         run: |
           set +e
@@ -51,3 +53,19 @@ jobs:
             exit 0
           fi
           exit "$code"
+
+      - name: Reference-image calibration and video replay
+        if: always()
+        run: python -m scripts.reference_tracking_validation
+      - name: Automatic session benchmark
+        if: always()
+        run: python -m scripts.benchmark_t4_session
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t4-v3-evidence
+          path: |
+            results/tracking/**/*.json
+            results/tracking/**/*.csv
+          retention-days: 7

@@ -107,13 +107,17 @@ class OpticalFlowTracker:
             return self._fail("missing_pose")
         pose = self._update_lk(gray)
         self._updates += 1
+        appearance_ok = (
+            pose.valid and pose.corners_f is not None
+            and (not self.config.use_keyframe or self.keyframe.appearance_valid(gray, pose.corners_f))
+        )
         if self.config.use_keyframe and (
-            not pose.valid or self._updates % self.keyframe.config.check_interval == 0
+            not appearance_ok or self._updates % self.keyframe.config.check_interval == 0
         ):
             recovered = self.keyframe.recover(gray, previous_corners, self.config)
             if recovered.valid and recovered.corners_f is not None:
                 correction = (
-                    not pose.valid
+                    not appearance_ok
                     or pose.corners_f is None
                     or float(np.max(np.linalg.norm(pose.corners_f - recovered.corners_f, axis=1)))
                     > self.keyframe.config.correction_px
@@ -122,6 +126,8 @@ class OpticalFlowTracker:
                     return recovered
         if not pose.valid:
             return self._fail(pose.reason)
+        if not appearance_ok:
+            return self._fail("tracked_appearance_mismatch")
         return pose
 
     def _adopt_recovery(self, gray: GrayImage, pose: PoseEstimate) -> bool:

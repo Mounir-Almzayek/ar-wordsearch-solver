@@ -80,9 +80,9 @@ class KeyframeRecovery:
             if len(pair) == 2 and pair[0].distance < ratio * pair[1].distance
         }
 
-    def _appearance_valid(self, frame: GrayImage, corners: Points) -> bool:
+    def appearance_valid(self, frame: GrayImage, corners: Points) -> bool:
         if self._reference is None:
-            return False
+            return True
         side = self.config.patch_side
         block = side // 4
 
@@ -122,6 +122,6 @@ class KeyframeRecovery:
         )
         if not pose.valid or pose.corners_f is None:
             return pose
-        if not self._appearance_valid(frame, pose.corners_f):
+        if not self.appearance_valid(frame, pose.corners_f):
             return PoseEstimate.failure("keyframe_appearance_mismatch")
         return pose
