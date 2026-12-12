@@ -1,0 +1,53 @@
+name: Project checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Lint
+        run: python -m ruff check .
+      - name: Formatting
+        run: python -m ruff format --check .
+      - name: Compile
+        run: python -m compileall -q ar_wordsearch
+      - name: Tests
+        shell: bash
+        run: |
+          set +e
+          python -m pytest -q
+          code=$?
+          set -e
+          if [ "$code" -eq 5 ]; then
+            if find tests -type f \( -name 'test_*.py' -o -name '*_test.py' \) | grep -q .; then
+              echo "::error::Test files exist but no tests were collected."
+              exit 5
+            fi
+            echo "::warning::Scaffold only: no tests written yet. This is not a test pass."
+            exit 0
+          fi
+          exit "$code"
