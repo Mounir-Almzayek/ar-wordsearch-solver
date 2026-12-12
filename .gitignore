@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets / local settings
+.env
+.env.*
+!.env.example
+
+# Generated outputs (keep directory markers)
+results/*
+!results/.gitkeep
+data/snapshots/*
+!data/snapshots/.gitkeep
+data/videos/*
+!data/videos/.gitkeep

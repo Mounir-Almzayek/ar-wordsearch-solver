@@ -1,0 +1,3 @@
+# Initial dependency list; team will pin tested versions.
+numpy
+opencv-python
