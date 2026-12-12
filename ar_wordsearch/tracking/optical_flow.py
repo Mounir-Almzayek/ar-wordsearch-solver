@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 from .config import TrackingConfig
+from .keyframe import KeyframeConfig, KeyframeRecovery
 from .models import Correspondences, GrayImage, Matrix, Points, PoseEstimate
 from .pose import estimate_pose, project_points, quad_area, valid_quad
 
@@ -46,8 +47,11 @@ def _seed_points(gray: GrayImage, corners: Points, cfg: TrackingConfig) -> Point
 class OpticalFlowTracker:
     """Tracks one planar grid; initialize from a detector-supplied pose, not a detector."""
 
-    def __init__(self, config: TrackingConfig | None = None) -> None:
+    def __init__(
+        self, config: TrackingConfig | None = None, keyframe: KeyframeConfig | None = None
+    ) -> None:
         self.config = config or TrackingConfig()
+        self.keyframe = KeyframeRecovery(keyframe)
         self.reset()
 
     def reset(self) -> None:
@@ -55,6 +59,8 @@ class OpticalFlowTracker:
         self._pairs: Correspondences | None = None
         self._corners_g: Points | None = None
         self._pose = PoseEstimate.failure("not_initialized")
+        self.keyframe.reset()
+        self._updates = 0
 
     def initialize(self, gray: GrayImage, h_g2f: Matrix, corners_f: Points) -> PoseEstimate:
         """Seed from raw F corners and the supplied G→F homography."""
@@ -82,6 +88,8 @@ class OpticalFlowTracker:
         self._corners_g = corners_g
         self._pairs = Correspondences(grid, points)
         self._pose = PoseEstimate(True, np.asarray(h_g2f, dtype=np.float64).copy(), corners)
+        if self.config.use_keyframe:
+            self.keyframe.initialize(gray, h_g2f, corners, corners_g)
         return self._pose
 
     def _fail(self, reason: str) -> PoseEstimate:
@@ -89,16 +97,58 @@ class OpticalFlowTracker:
         return PoseEstimate.failure(reason)
 
     def update(self, gray: GrayImage) -> PoseEstimate:
-        """Track, reject inconsistent correspondences, and fit an anchored pose."""
+        """Try LK first; recover against the original keyframe if needed."""
         _check_gray(gray)
-        previous, pairs = self._previous, self._pairs
-        if previous is None or pairs is None or self._corners_g is None:
-            return self._fail("not_initialized")
-        if previous.shape != gray.shape:
-            return self._fail("frame_shape_changed")
+        if self._previous is None or self._previous.shape != gray.shape:
+            reason = "not_initialized" if self._previous is None else "frame_shape_changed"
+            return self._fail(reason)
         previous_corners = self._pose.corners_f
         if previous_corners is None:
             return self._fail("missing_pose")
+        pose = self._update_lk(gray)
+        self._updates += 1
+        if self.config.use_keyframe and (
+            not pose.valid or self._updates % self.keyframe.config.check_interval == 0
+        ):
+            recovered = self.keyframe.recover(gray, previous_corners, self.config)
+            if recovered.valid and recovered.corners_f is not None:
+                correction = (
+                    not pose.valid
+                    or pose.corners_f is None
+                    or float(np.max(np.linalg.norm(pose.corners_f - recovered.corners_f, axis=1)))
+                    > self.keyframe.config.correction_px
+                )
+                if correction and self._adopt_recovery(gray, recovered):
+                    return recovered
+        if not pose.valid:
+            return self._fail(pose.reason)
+        return pose
+
+    def _adopt_recovery(self, gray: GrayImage, pose: PoseEstimate) -> bool:
+        """Re-seed in the verified pose while preserving original keyframe anchors."""
+        points = _seed_points(gray, pose.corners_f, self.config)
+        if len(points) < self.config.min_points:
+            return False
+        grid = project_points(np.linalg.inv(pose.h_g2f), points)
+        area = abs(quad_area(self._corners_g))
+        coverage = float(cv2.contourArea(cv2.convexHull(grid))) / area
+        if coverage < self.config.min_coverage:
+            return False
+        self._pairs = Correspondences(grid, points)
+        self._previous = gray.copy()
+        self._pose = pose
+        return True
+
+    def _update_lk(self, gray: GrayImage) -> PoseEstimate:
+        """Fit current correspondences without destroying the recovery keyframe."""
+        previous, pairs = self._previous, self._pairs
+        if previous is None or pairs is None or self._corners_g is None:
+            return PoseEstimate.failure("not_initialized")
+        if previous.shape != gray.shape:
+            return PoseEstimate.failure("frame_shape_changed")
+        previous_corners = self._pose.corners_f
+        if previous_corners is None:
+            return PoseEstimate.failure("missing_pose")
         cfg = self.config
         options = dict(winSize=(cfg.lk_window, cfg.lk_window), maxLevel=cfg.lk_levels)
         try:
@@ -106,17 +156,17 @@ class OpticalFlowTracker:
                 previous, gray, pairs.frame.reshape(-1, 1, 2), None, **options
             )
             if forward is None or status is None:
-                return self._fail("forward_flow_failed")
+                return PoseEstimate.failure("forward_flow_failed")
             forward = forward.reshape(-1, 2)
             keep = status.ravel().astype(bool) & np.isfinite(forward).all(axis=1)
             if int(keep.sum()) < cfg.min_points:
-                return self._fail("too_few_forward_points")
+                return PoseEstimate.failure("too_few_forward_points")
             candidates = forward[keep]
             backward, back_status, _ = cv2.calcOpticalFlowPyrLK(
                 gray, previous, candidates.reshape(-1, 1, 2), None, **options
             )
             if backward is None or back_status is None:
-                return self._fail("backward_flow_failed")
+                return PoseEstimate.failure("backward_flow_failed")
             error = np.linalg.norm(backward.reshape(-1, 2) - pairs.frame[keep], axis=1)
             good = back_status.ravel().astype(bool) & (error <= cfg.forward_backward_px)
             good &= (candidates[:, 0] >= 0) & (candidates[:, 0] < gray.shape[1])
@@ -126,13 +176,13 @@ class OpticalFlowTracker:
                 tracked, self._corners_g, previous_corners, gray.shape, cfg
             )
             if not pose.valid:
-                return self._fail(pose.reason)
+                return PoseEstimate.failure(pose.reason)
             self._pairs = Correspondences(tracked.grid[inliers], tracked.frame[inliers])
             self._previous = gray.copy()
             self._pose = pose
             return pose
         except (cv2.error, ValueError):
-            return self._fail("optical_flow_error")
+            return PoseEstimate.failure("optical_flow_error")
 
     @property
     def needs_refresh(self) -> bool:

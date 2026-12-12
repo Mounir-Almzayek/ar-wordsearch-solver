@@ -23,6 +23,7 @@ class TrackingConfig:
     min_quad_area: float = 100.0
     max_area_ratio: float = 2.5
     reseed_below: int = 35
+    use_keyframe: bool = True
 
     def __post_init__(self) -> None:
         if not 4 <= self.min_points <= self.reseed_below <= self.max_points:
