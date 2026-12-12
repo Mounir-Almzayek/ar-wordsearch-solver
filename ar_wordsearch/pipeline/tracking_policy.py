@@ -38,9 +38,8 @@ class TrackingPolicy:
         retry = since is None or since >= cfg.retry_interval
         search = self.state is TrackingState.SEARCH
         lost = self.state is TrackingState.LOST
-        detect = not lost and retry and (
-            search or needs_refresh or since is None or since >= cfg.refresh_interval
-        )
+        due = search or needs_refresh or since is None or since >= cfg.refresh_interval
+        detect = not lost and retry and due
         tracking = not (search or lost)
         probe_due = (
             self._last_probe is None or frame_id - self._last_probe >= cfg.identity_probe_interval
