@@ -1,0 +1,68 @@
+import cv2
+import numpy as np
+
+from ar_wordsearch.tracking.identity import IdentityGate, IdentityStatus
+from ar_wordsearch.tracking.occlusion import (
+    OcclusionEstimate,
+    estimate_occlusion,
+    visible_cells,
+)
+
+
+def _grid():
+    grid = np.full((320, 320), 210, np.uint8)
+    for row in range(8):
+        for col in range(8):
+            cv2.putText(
+                grid,
+                "H",
+                (col * 40 + 7, row * 40 + 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                30,
+                2,
+            )
+    return grid
+
+
+def test_uniform_lighting_change_is_not_occlusion():
+    reference = _grid()
+    brighter = np.clip(reference.astype(np.int16) + 25, 0, 255).astype(np.uint8)
+    mask = estimate_occlusion(reference, brighter)
+    assert mask.valid
+    assert mask.coverage < 0.01
+
+
+def test_occlusion_changes_cell_visibility():
+    reference = _grid()
+    current = reference.copy()
+    current[:80, :] = 120
+    mask = estimate_occlusion(reference, current)
+    assert mask.valid
+    assert mask.coverage > 0.01
+    cells = visible_cells(mask, 8, 8, 40)
+    assert not cells[0, 0]
+    assert cells[-1, -1]
+
+
+def test_invalid_occlusion_is_not_clear():
+    mask = OcclusionEstimate(np.zeros((80, 80), bool), 0.0, False)
+    assert not visible_cells(mask, 8, 8, 10).any()
+
+
+def test_identity_requires_independent_confirmation():
+    gate = IdentityGate()
+    reference = _grid()
+    visible = np.ones((8, 8), bool)
+    gate.set_reference(reference, (8, 8))
+    assert gate.observe(reference, (8, 8), visible, stable=True) is IdentityStatus.SAME
+    other = np.full_like(reference, 120)
+    assert gate.observe(other, (8, 8), visible, stable=False) is IdentityStatus.UNKNOWN
+    for _ in range(3):
+        result = gate.observe(other, (8, 8), visible, stable=True, content_mismatch=False)
+    assert result is IdentityStatus.SUSPECT
+    for _ in range(3):
+        result = gate.observe(other, (8, 8), visible, stable=True, content_mismatch=True)
+    assert result is IdentityStatus.CHANGED
+    gate.reset()
+    assert gate.observe(other, (8, 8), visible, stable=True) is IdentityStatus.UNKNOWN
