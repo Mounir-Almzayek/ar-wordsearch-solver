@@ -59,7 +59,7 @@ def run() -> tuple[list[dict], dict]:
         frame = np.full((HEIGHT, WIDTH), 100, np.uint8)
         if not absent:
             frame = cv2.warpPerspective(grid, h, (WIDTH, HEIGHT), borderValue=100)
-        result = session.step(frame, current_frame, verified_clear=not (absent or occluded))
+        result = session.step(frame, current_frame)
         if first_version is None and result.matrix_to_search is not None:
             first_version = result.version
         stale = (
@@ -99,7 +99,7 @@ def run() -> tuple[list[dict], dict]:
     )
     durations = [r["duration_ms"] for r in records]
     summary = {
-        "scope": "720p complete T4 decisions; oracle T2/T3 and clear flag; no real search or AR",
+        "scope": "720p complete T4 decisions; oracle T2/T3; automatic clarity gate; no real search or AR",
         "frames": FRAME_COUNT,
         "frame_size": [WIDTH, HEIGHT],
         "search_events": events,

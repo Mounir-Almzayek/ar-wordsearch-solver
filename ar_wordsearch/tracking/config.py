@@ -101,9 +101,13 @@ class SessionConfig:
     detection_tolerance_px: float = 2.0
     refresh_min_tolerance_px: float = 4.0
     refresh_diagonal_fraction: float = 0.04
+    min_reader_confidence: float = 0.35
+    min_current_agreement: float = 0.95
 
     def __post_init__(self) -> None:
         if min(self.detection_tolerance_px, self.refresh_min_tolerance_px) <= 0:
             raise ValueError("Invalid detector tolerance")
         if not 0 < self.refresh_diagonal_fraction < 1:
             raise ValueError("Invalid refresh tolerance fraction")
+        if not 0 < self.min_reader_confidence <= 1 or not 0 < self.min_current_agreement <= 1:
+            raise ValueError("Invalid reader evidence thresholds")

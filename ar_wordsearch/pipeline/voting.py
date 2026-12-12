@@ -28,6 +28,7 @@ class VotingResult:
     matrix: tuple[tuple[str, ...], ...] | None
     changed: bool
     revision: int
+    supported: bool = False
 
 
 class TemporalVoter:
@@ -78,7 +79,7 @@ class TemporalVoter:
         if changed:
             self._committed = candidate
             self._revision += 1
-        return VotingResult(self._committed, changed, self._revision)
+        return VotingResult(self._committed, changed, self._revision, candidate is not None)
 
     def _consensus(self, alphabet: np.ndarray) -> tuple[tuple[str, ...], ...] | None:
         letters = np.stack([item[0] for item in self._history])

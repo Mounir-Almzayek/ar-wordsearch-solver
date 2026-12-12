@@ -7,6 +7,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from ar_wordsearch.tracking.clarity import ClarityConfig, ClarityObservation, ClearGridGate
 from ar_wordsearch.tracking.config import (
     PolicyConfig,
     SessionConfig,
@@ -65,6 +66,7 @@ class SessionResult:
     detection_ran: bool
     reading_ran: bool
     duration_ms: float
+    clarity: ClarityObservation | None = None
 
 
 def _canonical_corners(shape: GridShape, cell_px: int) -> Points:
@@ -105,9 +107,9 @@ def _quality_roi(frame: GrayImage, corners: Points) -> GrayImage:
 class TrackingSession:
     """Owns T4 decisions, not video capture, detection, OCR, search or rendering.
 
-    Call step once per frame. The adapter supplies a clear-grid assertion only
-    when independently verified (manual lab confirmation or an agreed quality
-    check). Without it, initial content and replacement confirmation stay blocked.
+    Call step once per frame. Reference-free visual evidence and independently
+    supported reader observations gate bootstrap and replacement automatically.
+    An external False can veto reading; True never bypasses visual checks.
     Periodic detector refreshes may update pose, but cannot authorize old content.
     """
 
@@ -120,12 +122,14 @@ class TrackingSession:
         stability: StabilityConfig | None = None,
         policy: PolicyConfig | None = None,
         session: SessionConfig | None = None,
+        clarity: ClarityConfig | None = None,
     ) -> None:
         self.config = session or SessionConfig()
         self.detector = detector
         self.reader = reader
         self.tracker = OpticalFlowTracker(tracking)
         self.stability = StabilityGate(stability)
+        self.clarity = ClearGridGate(clarity)
         self.policy = TrackingPolicy(policy)
         self.identity = IdentityGate()
         self.content = ContentLifecycle()
@@ -134,6 +138,7 @@ class TrackingSession:
     def reset(self) -> None:
         self.tracker.reset()
         self.stability.reset()
+        self.clarity.reset()
         self.policy.reset()
         self.identity.reset()
         self.content.reset()
@@ -148,6 +153,7 @@ class TrackingSession:
     def _lose(self) -> None:
         self.content.mark_lost()
         self.stability.reset()
+        self.clarity.reset()
         self._identity_status = IdentityStatus.UNKNOWN
         if self._voter is not None:
             self._voter.reset()
@@ -200,15 +206,27 @@ class TrackingSession:
         self, grid: GrayImage, visible: np.ndarray, voter: TemporalVoter
     ) -> LetterMatrix | None:
         reading = self.reader(grid)
-        if reading.visible.shape != visible.shape:
-            raise ValueError("Reader visibility shape mismatch")
-        result = voter.update(
-            reading.letters,
-            reading.confidence,
-            visible & reading.visible.astype(bool),
-            stable=True,
+        if any(
+            value.shape != visible.shape
+            for value in (reading.letters, reading.confidence, reading.visible)
+        ):
+            raise ValueError("Reader evidence shape mismatch")
+        valid = (
+            visible
+            & reading.visible.astype(bool)
+            & np.isin(reading.letters, list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+            & np.isfinite(reading.confidence)
+            & (reading.confidence >= self.config.min_reader_confidence)
+            & (reading.confidence <= 1)
         )
-        return result.matrix
+        if not valid.all():
+            voter.reset()
+            return None
+        result = voter.update(reading.letters, reading.confidence, valid, stable=True)
+        if not result.supported or result.matrix is None:
+            return None
+        agreement = float(np.mean(reading.letters == np.asarray(result.matrix)))
+        return result.matrix if agreement >= self.config.min_current_agreement else None
 
     def _bootstrap(
         self, grid: GrayImage, geometry: Detection, matrix: LetterMatrix
@@ -274,7 +292,7 @@ class TrackingSession:
         return verified_clear, None
 
     def step(
-        self, frame: GrayImage, frame_id: int, *, verified_clear: bool = False
+        self, frame: GrayImage, frame_id: int, *, verified_clear: bool | None = None
     ) -> SessionResult:
         """Process raw unmirrored grayscale; callbacks are synchronous and injected."""
         if frame_id <= self._last_frame:
@@ -306,10 +324,12 @@ class TrackingSession:
         geometry = self._geometry
         quality = self.stability.update(_quality_roi(frame, pose.corners_f), pose.corners_f)
         grid = _warp(frame, pose, geometry)
-        mask = None
-        visible = (
-            np.ones(geometry.shape, bool) if verified_clear else np.zeros(geometry.shape, bool)
+        clarity = self.clarity.update(
+            grid, geometry.shape, pose.corners_f, frame.shape, stable=quality.stable
         )
+        clear = clarity.ready and verified_clear is not False
+        mask = None
+        visible = clarity.plausible.copy() if clear else np.zeros(geometry.shape, bool)
         if (
             self._reference is not None
             and self._reference.shape == grid.shape
@@ -330,15 +350,15 @@ class TrackingSession:
             visible,
             stable=quality.stable,
             probe=probe or detected,
-            verified_clear=verified_clear,
+            verified_clear=clear,
         )
         search = None
         changed_identity = replacement is not None
-        if replacement is not None and verified_clear:
+        if replacement is not None and clear:
             if self._bootstrap(grid, geometry, replacement) is not None:
                 search = replacement
                 mask = estimate_occlusion(grid, grid, geometry.shape)
-        if self._reference is None and quality.stable and verified_clear:
+        if self._reference is None and quality.stable and clear:
             if self._voter is None or self._voter.shape != geometry.shape:
                 self._voter = TemporalVoter(geometry.shape)
             candidate = self._read(grid, visible, self._voter)
@@ -346,7 +366,7 @@ class TrackingSession:
             if candidate is not None and self._bootstrap(grid, geometry, candidate) is not None:
                 search = candidate
                 mask = estimate_occlusion(grid, grid, geometry.shape)
-        if not quality.stable or not verified_clear:
+        if not quality.stable or not clear:
             if self._reference is None and self._voter is not None:
                 self._voter.reset()
             if self._challenge is not None:
@@ -379,4 +399,5 @@ class TrackingSession:
             detected,
             reading_ran,
             (perf_counter() - started) * 1000,
+            clarity,
         )

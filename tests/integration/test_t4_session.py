@@ -91,9 +91,9 @@ def test_session_swap_never_reuses_old_version_after_confirmation():
     assert swapped[-1].overlay_allowed
 
 
-def test_session_refuses_unverified_bootstrap():
+def test_session_respects_explicit_clear_veto():
     session, current, frame = _setup()
-    results = [session.step(frame(), i) for i in range(15)]
+    results = [session.step(frame(), i, verified_clear=False) for i in range(15)]
     assert current["reads"] == 0
     assert not any(result.overlay_allowed for result in results)
     assert not any(result.matrix_to_search is not None for result in results)
@@ -118,3 +118,22 @@ def test_session_hides_solution_during_broad_ambiguous_change():
     changed = session.step(frame(), 20, verified_clear=False)
     assert not changed.overlay_allowed
     assert changed.matrix_to_search is None
+
+
+def test_automatic_bootstrap_without_operator():
+    session, _, frame = _setup()
+    results = [session.step(frame(), i) for i in range(20)]
+    assert len([r for r in results if r.matrix_to_search is not None]) == 1
+    assert results[-1].overlay_allowed
+    assert results[-1].clarity.ready
+
+
+def test_automatic_gate_blocks_covered_bootstrap_even_with_oracle_reader():
+    session, current, frame = _setup()
+    for i in range(25):
+        image = frame()
+        image[40:104, 60:316] = 125
+        result = session.step(image, i, verified_clear=True)
+        assert not result.overlay_allowed
+        assert result.matrix_to_search is None
+    assert current["reads"] == 0

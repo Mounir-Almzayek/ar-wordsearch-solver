@@ -8,6 +8,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from ar_wordsearch.tracking.clarity import ClearGridGate
 from ar_wordsearch.tracking.occlusion import estimate_occlusion
 from ar_wordsearch.tracking.optical_flow import OpticalFlowTracker
 from ar_wordsearch.tracking.stability import StabilityGate
@@ -41,6 +42,7 @@ def main() -> None:
     clicks = []
     tracker = OpticalFlowTracker()
     gate = StabilityGate()
+    clarity_gate = ClearGridGate()
     reference = None
     selecting = True
     frame_id = 0
@@ -67,6 +69,8 @@ def main() -> None:
                     "sharpness",
                     "mask_valid",
                     "mask_coverage",
+                    "clarity_ready",
+                    "min_projected_cell_px",
                     "t4_ms",
                 ]
             )
@@ -105,6 +109,7 @@ def main() -> None:
                             if pose.valid:
                                 selecting = False
                                 gate.reset()
+                                clarity_gate.reset()
                                 reference = None
                             else:
                                 print("Rejected selection:", pose.reason)
@@ -114,6 +119,7 @@ def main() -> None:
                 pose = tracker.update(gray)
                 grid = None
                 mask = None
+                clarity = None
                 roi = gray
                 if pose.valid and pose.corners_f is not None:
                     x, y, w, h = cv2.boundingRect(pose.corners_f)
@@ -123,8 +129,16 @@ def main() -> None:
                 quality = gate.update(roi, pose.corners_f)
                 if pose.valid:
                     grid = cv2.warpPerspective(gray, np.linalg.inv(pose.h_g2f), (width, height))
+                    clarity = clarity_gate.update(
+                        grid, (args.rows, args.cols), pose.corners_f, gray.shape,
+                        stable=quality.stable,
+                    )
+                    if reference is None and clarity.ready:
+                        reference = grid.copy()
                     if reference is not None:
                         mask = estimate_occlusion(reference, grid, (args.rows, args.cols))
+                else:
+                    clarity_gate.reset()
                 elapsed = (perf_counter() - start) * 1000
                 writer.writerow(
                     [
@@ -138,6 +152,8 @@ def main() -> None:
                         quality.sharpness,
                         mask.valid if mask else None,
                         mask.coverage if mask else None,
+                        clarity.ready if clarity else False,
+                        clarity.min_cell_px if clarity else None,
                         elapsed,
                     ]
                 )
@@ -159,7 +175,7 @@ def main() -> None:
                 label = "TRACK" if pose.valid else "LOST"
                 cv2.putText(
                     frame,
-                    f"{label} | {elapsed:.1f} ms | C: clear reference R: select Q: quit",
+                    f"{label} | {elapsed:.1f} ms | R: select Q: quit",
                     (10, 25),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.55,
@@ -170,14 +186,12 @@ def main() -> None:
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q"):
                     break
-                if key == ord("c") and quality.stable and grid is not None:
-                    # Explicit operator assertion: press only with a fully visible, clear grid.
-                    reference = grid.copy()
                 if key == ord("r"):
                     clicks.clear()
                     selecting = True
                     tracker.reset()
                     gate.reset()
+                    clarity_gate.reset()
                     reference = None
     finally:
         cap.release()
