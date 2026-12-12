@@ -56,7 +56,9 @@ jobs:
 
       - name: Reference-image calibration and video replay
         if: always()
-        run: python -m scripts.reference_tracking_validation
+        run: |
+          python -m scripts.reference_tracking_validation
+          python -m scripts.evaluate_tracking_video --source results/tracking/reference_validation/example_2_generated.avi --annotations results/tracking/reference_validation/example_2_generated.json --oracle-reinitialize
       - name: Automatic session benchmark
         if: always()
         run: python -m scripts.benchmark_t4_session

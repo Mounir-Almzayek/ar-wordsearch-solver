@@ -53,7 +53,7 @@ class KeyframeRecovery:
     def reset(self) -> None:
         self._anchors: Points | None = None
         self._descriptors: np.ndarray | None = None
-        self._reference: GrayImage | None = None
+        self._reference_structure: np.ndarray | None = None
         self._corners_g: Points | None = None
 
     def _patch(self, frame: GrayImage, corners: Points) -> GrayImage:
@@ -68,6 +68,8 @@ class KeyframeRecovery:
         self, frame: GrayImage, h_g2f: Matrix, corners_f: Points, corners_g: Points
     ) -> None:
         self.reset()
+        self._reference_structure = self._structure(self._patch(frame, corners_f))
+        self._corners_g = corners_g.copy()
         mask = np.zeros_like(frame)
         cv2.fillConvexPoly(mask, np.rint(corners_f).astype(np.int32), 255)
         keypoints, descriptors = self._orb.detectAndCompute(frame, mask)
@@ -76,8 +78,6 @@ class KeyframeRecovery:
         points = np.asarray([point.pt for point in keypoints], dtype=np.float32)
         self._anchors = project_points(np.linalg.inv(h_g2f), points)
         self._descriptors = descriptors
-        self._reference = self._patch(frame, corners_f)
-        self._corners_g = corners_g.copy()
 
     @staticmethod
     def _ratio_matches(matches: list, ratio: float) -> dict[int, int]:
@@ -98,28 +98,26 @@ class KeyframeRecovery:
 
     def appearance_score(self, frame: GrayImage, corners: Points) -> float:
         """Compare high-frequency structure instead of repeated low-frequency grid layout."""
-        if self._reference is None:
+        if self._reference_structure is None:
             return 0.0
-        a = self._structure(self._reference)
+        a = self._reference_structure
         b = self._structure(self._patch(frame, corners))
         norm = np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
         correlation = (a * b).sum(axis=1) / np.maximum(norm, 1e-6)
         informative = np.linalg.norm(a, axis=1) > 1e-3
         if informative.sum() < 8:
             return 0.0
-        return float(
-            np.mean(correlation[informative] >= self.config.min_patch_correlation)
-        )
+        return float(np.mean(correlation[informative] >= self.config.min_patch_correlation))
 
     def appearance_valid(self, frame: GrayImage, corners: Points) -> bool:
         return (
-            self._reference is None
+            self._reference_structure is None
             or self.appearance_score(frame, corners) >= self.config.min_patch_agreement
         )
 
     def correct_orientation(self, frame: GrayImage, pose: PoseEstimate) -> PoseEstimate:
         """Reorient a good geometric quad only with unambiguous texture evidence."""
-        if self._reference is None or self._corners_g is None or pose.corners_f is None:
+        if self._reference_structure is None or self._corners_g is None or pose.corners_f is None:
             return PoseEstimate.failure("no_orientation_reference")
         candidates = [np.roll(pose.corners_f, shift, axis=0) for shift in range(4)]
         scores = [self.appearance_score(frame, corners) for corners in candidates]

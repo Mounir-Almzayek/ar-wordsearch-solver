@@ -179,6 +179,16 @@ def main() -> None:
         calibration_rows.extend(calibration(grid, cells, name, split))
         video = OUTPUT / f"{Path(name).stem}_generated.avi"
         truth = write_video(grid, video)
+        annotations = {
+            "grid_shape": [cells, cells],
+            "cell_px": 40,
+            "source_kind": "generated_from_reference_image",
+            "frames": [
+                {"frame_id": index, "corners": corners_f.tolist()}
+                for index, (_, corners_f) in enumerate(truth)
+            ],
+        }
+        video.with_suffix(".json").write_text(json.dumps(annotations), encoding="utf-8")
         results.append(
             {
                 "reference": name,
