@@ -1,4 +1,4 @@
-# T4 camera and recorded-video laboratory (v3)
+# T4 camera and recorded-video laboratory
 
 No real camera or real recorded video was accessible to the assistant. The GUI lab is prepared for local execution; generated encoded clips based on instructor examples were actually replayed and measured in CI. They are not physical-camera footage.
 

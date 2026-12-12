@@ -1,6 +1,33 @@
 # T4 experiments
 
-## Reproducible synthetic benchmark — 2026-12-12
+The current implementation is maintained in one branch. Results are identified by the measured Git commit and experiment configuration, not by release labels. Earlier measurements below are historical comparison baselines, not separate maintained implementations.
+
+## Reference-image calibration, rotation and automatic session validation
+Measured commit: 293faa8f03d2e1c66b8c9f303f3a34066ea9f451. [Diagnostic logs](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48993462136); [CSV/JSON evidence](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48993462136/artifacts/16625001045) (7-day retention). Python 3.11, OpenCV 5.1.0, Ubuntu x86_64, one OpenCV thread. Both original instructor images were manually corner-annotated and rectified, without using solution images. Example 1 (10×10) and example 2 (12×12) are a small development/check set, not an independent statistically representative holdout. Six conditions per image: clean, dim, half-shadow, Gaussian blur, opaque quarter cover, blank. Brightness/occlusion variants are generated. With provisional thresholds contrast ≥24, ink fraction 0.018–0.48, projected cell ≥12 px, three stable observations, all 12 controlled clarity checks agreed with their expected label. The 12-pixel threshold is a quality heuristic, NOT measured minimum readable cell size. Camera-dependent calibration and T3 validation remain necessary.
+
+| Source | LK-only median / p95 RMSE | Hybrid median / p95 RMSE | LK-only accurate ≤5 px | Hybrid accurate ≤5 px | Hybrid oracle recoveries |
+| --- | --- | --- | ---: | ---: | ---: |
+| example_1.png, 125 encoded 720p frames | 6.49 / 13.81 px | 0.79 / 2.88 px | 48 | 122 | 3 |
+| example_2.jpg, 125 encoded 720p frames | 6.20 / 12.17 px | 0.94 / 2.79 px | 51 | 125 | 0 |
+
+Rotation sequence: gradual 0–360°; known planar transforms generate MJPG AVI clips. Initialization and post-loss oracle reseeding use provided corner ground truth and are counted; the sequence counts include the initial pose. Combined accurate frames 99/250 (39.6%) vs 247/250 (98.8%). Separate abrupt rotation pairs 15/30/45/90/135/180° on each image: LK-only 1/12 within 5 px; hybrid 10/12, with two safe failures (15° and 135° on example 1). LK incorrectly accepted ~508 px error on 180° rotations; hybrid corrected to 0.27 and 0.12 px. Do not claim all rotations always recover. Hybrid has higher tail cost: p95 isolated tracking approximately 56–57 ms on the runner versus ~7 ms for LK; recovery may exceed a frame budget. The separate recorded-video evaluator on generated example 2 scored 124/124 annotated non-initial frames within 5 px, median 0.95 px, p95 2.79 px, one initialization, no misses. No actual absent frames in that evaluator clip.
+
+Automatic session benchmark: 240 720p frames, oracle T2/T3 but **no oracle clear-grid input**. Searches at frames 9 and 102, zero old-version eligible frames after disappearance, 12 frames until replacement recovery, 9 detector calls, 24 reader calls, 40/40 occluded valid poses. Median 10.62 ms, p95 15.47 ms. Controlled results only, not complete app FPS or physical camera evidence. Diagnostic run: 39 tests passed; formatting diff was applied afterward. Standard CI restored.
+
+## Remaining experiments
+
+- Live video with real rotations, translations, scale changes, specular highlights, shadow, motion blur, hand/pen occlusion and swaps; independently annotate corners and actual masks.
+- Calibrate sharpness, identity and occlusion thresholds on held-out recordings; report false positives and failures.
+- Integrate actual T1/T2/T3/T5 and measure full-system median FPS, p95 frame time, full detection ratio, recovery frames and reprojection error.
+- Measure minimum readable projected cell size and maximum tilt with T3 ground truth. These cannot be established from a mock reader.
+- Record CPU, frame size, OpenCV version, commit, configuration, source, sample count and raw CSV/JSON; do not fabricate unmeasured results.
+
+
+## Historical comparison measurements
+
+These runs predate automatic clarity and hybrid recovery. Their results are retained for reproducibility and should not be presented as measurements of the current code.
+
+### Initial LK and occlusion baseline — 2026-12-12
 
 Source commit: 245818a29ef2f1c5d0a43ae719dca135b3d399c6.
 [GitHub Actions evidence](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48988855456).
@@ -24,16 +51,8 @@ The static policy is below the required 20% detection ratio in this controlled s
 
 The same diagnostic run executed 24 tests successfully (0.94s). Its overall workflow failed only due to two Ruff formatting changes in the newly added benchmark script; those formatting changes are applied in the subsequent commit. The standard CI workflow is restored unmodified from main.
 
-## Remaining experiments
-
-- Live video with real rotations, translations, scale changes, specular highlights, shadow, motion blur, hand/pen occlusion and swaps; independently annotate corners and actual masks.
-- Calibrate sharpness, identity and occlusion thresholds on held-out recordings; report false positives and failures.
-- Integrate actual T1/T2/T3/T5 and measure full-system median FPS, p95 frame time, full detection ratio, recovery frames and reprojection error.
-- Measure minimum readable projected cell size and maximum tilt with T3 ground truth. These cannot be established from a mock reader.
-- Record CPU, frame size, OpenCV version, commit, configuration, source, sample count and raw CSV/JSON; do not fabricate unmeasured results.
-
-## v2 results — actual GitHub runner, 2026-12-12
-Measured source commit: 6828d8815a7e0cb5cff3ccf64bebe402809bbcdd. [Run and logs](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48990286496), [CSV/JSON artifacts](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48990286496/artifacts/16623342344) (7-day retention). Python 3.11.18, OpenCV 5.1.0, x86_64, one OpenCV thread; same 720p seed-7, 120-frame-per-scenario isolated benchmark as v1. Runner timing is variable; do not interpret ratios as hardware-independent speedups.
+### Structure-aware occlusion and session baseline — 2026-12-12
+Measured source commit: 6828d8815a7e0cb5cff3ccf64bebe402809bbcdd. [Run and logs](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48990286496), [CSV/JSON artifacts](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48990286496/artifacts/16623342344) (7-day retention). Python 3.11.18, OpenCV 5.1.0, x86_64, one OpenCV thread; same 720p seed-7, 120-frame-per-scenario isolated benchmark as the initial baseline. Runner timing is variable; do not interpret ratios as hardware-independent speedups.
 
 | Scenario | Valid poses | Oracle detection requests | Median T4 ms | P95 T4 ms | Median tracked corner RMSE px | P95 corner RMSE px | Mask IoU median |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -41,9 +60,9 @@ Measured source commit: 6828d8815a7e0cb5cff3ccf64bebe402809bbcdd. [Run and logs]
 | Motion | 98.33% | 6.67% | 3.91 | 4.49 | 2.19 | 6.15 | — |
 | Quarter-width occlusion | 100% | 2.50% | 6.00 | 9.45 | 0.00 | 0.00018 | 0.917 |
 
-Same controlled occluder improved median mask IoU from 0.720 to 0.917 (+19.6 percentage points). Median occlusion-path time was 19.27 ms in v1 versus 6.00 ms in this v2 run (not a controlled CPU speed comparison). Motion accuracy was unchanged and remains a target for real calibration.
+Same controlled occluder improved median mask IoU from 0.720 to 0.917 (+19.6 percentage points). Median occlusion-path time was 19.27 ms in the initial baseline versus 6.00 ms in this diagnostic run (not a controlled CPU speed comparison). Motion accuracy was unchanged and remains a target for real calibration.
 
-### New composed session benchmark
+#### Session benchmark with external clarity assertion
 ```bash
 python -m scripts.benchmark_t4_session
 ``
@@ -62,14 +81,3 @@ python -m scripts.benchmark_t4_session
 
 State histogram: SEARCH 10, LOCK 15, READ 3, TRACK 211, LOST 1. Diagnostic run passed 33 tests; formatting-only issue was subsequently corrected. No claim is made of end-to-end accuracy, physical-camera performance, or actual automatic replacement/clear-grid verification. Keep the issue open until live tests and team integration.
 
-## v3 reference-image calibration and rotation validation
-Measured commit: 293faa8f03d2e1c66b8c9f303f3a34066ea9f451. [Diagnostic logs](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48993462136); [CSV/JSON evidence](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/actions/runs/48993462136/artifacts/16625001045) (7-day retention). Python 3.11, OpenCV 5.1.0, Ubuntu x86_64, one OpenCV thread. Both original instructor images were manually corner-annotated and rectified, without using solution images. Example 1 (10×10) and example 2 (12×12) are a small development/check set, not an independent statistically representative holdout. Six conditions per image: clean, dim, half-shadow, Gaussian blur, opaque quarter cover, blank. Brightness/occlusion variants are generated. With provisional thresholds contrast ≥24, ink fraction 0.018–0.48, projected cell ≥12 px, three stable observations, all 12 controlled clarity checks agreed with their expected label. The 12-pixel threshold is a quality heuristic, NOT measured minimum readable cell size. Camera-dependent calibration and T3 validation remain necessary.
-
-| Source | LK-only median / p95 RMSE | Hybrid median / p95 RMSE | LK-only accurate ≤5 px | Hybrid accurate ≤5 px | Hybrid oracle recoveries |
-| --- | --- | --- | ---: | ---: | ---: |
-| example_1.png, 125 encoded 720p frames | 6.49 / 13.81 px | 0.79 / 2.88 px | 48 | 122 | 3 |
-| example_2.jpg, 125 encoded 720p frames | 6.20 / 12.17 px | 0.94 / 2.79 px | 51 | 125 | 0 |
-
-Rotation sequence: gradual 0–360°; known planar transforms generate MJPG AVI clips. Initialization and post-loss oracle reseeding use provided corner ground truth and are counted; the sequence counts include the initial pose. Combined accurate frames 99/250 (39.6%) vs 247/250 (98.8%). Separate abrupt rotation pairs 15/30/45/90/135/180° on each image: LK-only 1/12 within 5 px; hybrid 10/12, with two safe failures (15° and 135° on example 1). LK incorrectly accepted ~508 px error on 180° rotations; hybrid corrected to 0.27 and 0.12 px. Do not claim all rotations always recover. Hybrid has higher tail cost: p95 isolated tracking approximately 56–57 ms on the runner versus ~7 ms for LK; recovery may exceed a frame budget. The separate recorded-video evaluator on generated example 2 scored 124/124 annotated non-initial frames within 5 px, median 0.95 px, p95 2.79 px, one initialization, no misses. No actual absent frames in that evaluator clip.
-
-Automatic session benchmark: 240 720p frames, oracle T2/T3 but **no oracle clear-grid input**. Searches at frames 9 and 102, zero old-version eligible frames after disappearance, 12 frames until replacement recovery, 9 detector calls, 24 reader calls, 40/40 occluded valid poses. Median 10.62 ms, p95 15.47 ms. Controlled results only, not complete app FPS or physical camera evidence. Diagnostic run: 39 tests passed; formatting diff was applied afterward. Standard CI restored.
