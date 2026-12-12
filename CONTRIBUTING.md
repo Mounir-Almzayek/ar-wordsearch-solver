@@ -1,13 +1,12 @@
 # Team workflow
 
-This is a scaffold, not an implemented solution. Start implementation only after the team has agreed on ownership and interfaces.
+This is a scaffold, not an implemented solution. Start implementation only after ownership and shared interfaces are agreed.
 
-- Use a separate feature branch for each task (e.g. feature/t1-video).
-- Keep main stable; open a pull request and ask another member to review before merging.
-- Keep changes scoped to your assigned modules. Coordinate changes to contracts and shared configuration first.
-- Add tests and record real experimental evidence for implemented functionality.
-- Document AI assistance in AI_LOG.md. Do not copy complete solutions from other teams.
-- Never commit secrets, environments, personal recordings, or large generated outputs.
-- The private Notion plan is the reference; the owner must share it separately with the team.
+1. Read the official assignment and [team issues](docs/team.md).
+2. Agree on [contracts](docs/contracts.md) and [coordinates](docs/coordinate_system.md).
+3. Set up the environment and checks in [testing strategy](docs/testing_strategy.md).
+4. Work on your feature branch and follow [Git workflow](docs/git_workflow.md) and [coding standards](docs/coding_standards.md).
+5. Open a scoped PR and follow the [definition of done](docs/definition_of_done.md). Request peer review; no direct pushes to main after kickoff.
+6. Document actual AI assistance in [AI_LOG.md](AI_LOG.md); understand all submitted work.
 
-Suggested branch names are not yet created and owners are not yet assigned.
+No copying ready-made solutions, forbidden algorithms, secrets, or private recordings. The private Notion plan must be shared separately by the owner. See AGENTS.md for AI coding assistants.

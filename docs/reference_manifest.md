@@ -1,6 +1,6 @@
 # Reference material manifest
 
-Original instructor-provided files. The SHA-256 values below were calculated from the original attachments and checked against the prepared reference bundle. Binary files are **pending upload**; this manifest is not a claim that they already exist in GitHub.
+All six instructor-provided files are present on main. On 2026-12-12 their Git blob SHA-1 identifiers and lengths were compared against the original attachment bytes and matched. SHA-256 values were independently calculated from those original bytes.
 
 | Repository path | Bytes | SHA-256 |
 | --- | ---: | --- |
