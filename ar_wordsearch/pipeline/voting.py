@@ -37,9 +37,7 @@ class TemporalVoter:
     Hidden and unknown cells contribute no evidence; never invent a letter.
     """
 
-    def __init__(
-        self, shape: tuple[int, int], config: VotingConfig | None = None
-    ) -> None:
+    def __init__(self, shape: tuple[int, int], config: VotingConfig | None = None) -> None:
         if len(shape) != 2 or any(not 8 <= n <= 16 for n in shape):
             raise ValueError("Expected grid dimensions in 8..16")
         self.shape = shape
@@ -47,9 +45,7 @@ class TemporalVoter:
         self.reset()
 
     def reset(self) -> None:
-        self._history: deque[tuple[np.ndarray, np.ndarray]] = deque(
-            maxlen=self.config.window
-        )
+        self._history: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=self.config.window)
         self._committed: tuple[tuple[str, ...], ...] | None = None
         self._revision = 0
 

@@ -5,10 +5,10 @@ Scope: Issue #4, branch feature/t4-tracking. Shared contracts.py, CLI, detector,
 ## Flow
 1. The detector adapter supplies grayscale F, canonical G→F homography, ordered raw F corners. OpticalFlowTracker initializes distributed Shi-Tomasi points.
 2. LK forward/backward filters unreliable points. RANSAC fits G→F from surviving anchor correspondences directly; geometry checks reject low coverage, poor inliers, high residual, winding change, degenerate/off-frame quads and area jumps.
-3. StabilityGate uses a native grayscale grid ROI and raw corner motion with hysteresis. Unstable observations do not vote.
+3. StabilityGate uses a native grayscale grid ROI and raw corner motion with hysteresis and an adaptive sharpness floor derived from stable observations. Unstable observations do not vote.
 4. TrackingPolicy schedules detection retries, periodic re-anchoring and identity probes. The caller must record actual calls and feed StateInput. State transitions are deterministic and separate from OpenCV.
 5. The recognition adapter supplies aligned top-1 letters, normalized confidence and a visible-cell mask to TemporalVoter. Only consensus changes produce a new revision. Unknown cells are not guessed. Search is scheduled by the integration owner only when committed content/word input changes.
-6. Occlusion compares canonical aligned reference/current images, removes smooth additive lighting change, combines residual and edge differences, then applies morphology. Broad changes are invalid/ambiguous. This is a conservative heuristic, not semantic hand segmentation.
+6. Occlusion compares canonical aligned reference/current images, removes smooth additive lighting change, combines residual and edge differences, then applies morphology and expands affected cells to a conservative full-cell mask. Broad changes are invalid/ambiguous. This is a conservative heuristic, not semantic hand segmentation.
 7. IdentityGate compares visible canonical cells, withholds identity on ambiguity, and requires repeated stable independent content evidence or verified dimension change before declaring a swap.
 
 ## Integration contract pending team approval

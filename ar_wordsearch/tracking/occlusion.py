@@ -53,7 +53,10 @@ def normalized_difference(reference: GrayImage, current: GrayImage) -> np.ndarra
 
 
 def estimate_occlusion(
-    reference: GrayImage, current: GrayImage, config: OcclusionConfig | None = None
+    reference: GrayImage,
+    current: GrayImage,
+    grid_shape: tuple[int, int],
+    config: OcclusionConfig | None = None,
 ) -> OcclusionEstimate:
     """Estimate a possible occluder from photometric and local edge changes.
 
@@ -62,11 +65,14 @@ def estimate_occlusion(
     """
     cfg = config or OcclusionConfig()
     residual = normalized_difference(reference, current)
+    rows, cols = grid_shape
+    height, width = reference.shape
+    if min(rows, cols) < 1 or height % rows or width % cols:
+        raise ValueError("Invalid canonical grid dimensions")
+    cell_h, cell_w = height // rows, width // cols
     ref_edge = cv2.Laplacian(reference, cv2.CV_32F)
     cur_edge = cv2.Laplacian(current, cv2.CV_32F)
-    edge_delta = cv2.GaussianBlur(
-        np.abs(ref_edge - cur_edge), (0, 0), sigmaX=cfg.smoothing_sigma
-    )
+    edge_delta = cv2.GaussianBlur(np.abs(ref_edge - cur_edge), (0, 0), sigmaX=cfg.smoothing_sigma)
     residual = cv2.GaussianBlur(residual, (0, 0), sigmaX=cfg.smoothing_sigma)
     changed = (residual >= cfg.residual_threshold) & (edge_delta >= cfg.edge_threshold)
     radius = max(1, round(min(reference.shape) / 160))
@@ -77,7 +83,10 @@ def estimate_occlusion(
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if contours:
         cv2.drawContours(mask, contours, -1, 1, cv2.FILLED)
-    result = mask.astype(bool)
+    # Hide the entire affected cell rather than drawing through an occluder's interior.
+    fractions = mask.reshape(rows, cell_h, cols, cell_w).mean(axis=(1, 3))
+    hidden = fractions >= cfg.cell_hidden_fraction
+    result = hidden.repeat(cell_h, axis=0).repeat(cell_w, axis=1)
     coverage = float(result.mean())
     return OcclusionEstimate(result, coverage, coverage <= cfg.max_coverage)
 

@@ -36,16 +36,26 @@ class TrackingConfig:
         fractions = (self.min_inlier_ratio, self.min_coverage, self.min_visible_fraction)
         if any(not 0 < value <= 1 for value in fractions):
             raise ValueError("Invalid tracking fractions")
-        if min(self.forward_backward_px, self.ransac_px, self.max_median_error_px,
-               self.min_quad_area) <= 0 or self.max_area_ratio <= 1:
+        if (
+            min(
+                self.forward_backward_px,
+                self.ransac_px,
+                self.max_median_error_px,
+                self.min_quad_area,
+            )
+            <= 0
+            or self.max_area_ratio <= 1
+        ):
             raise ValueError("Invalid geometry thresholds")
 
 
 @dataclass(frozen=True)
 class StabilityConfig:
-    """Initial thresholds, measured on a fixed-size native grayscale ROI."""
+    """Initial thresholds for a native-resolution grayscale grid ROI."""
 
     min_laplacian_variance: float = 65.0
+    min_relative_sharpness: float = 0.15
+    sharpness_update_rate: float = 0.1
     enter_motion_px: float = 1.2
     exit_motion_px: float = 2.5
     stable_frames: int = 5
@@ -55,6 +65,10 @@ class StabilityConfig:
             raise ValueError("Invalid stability hysteresis")
         if self.stable_frames < 1 or self.min_laplacian_variance < 0:
             raise ValueError("Invalid stability settings")
+        if not 0 < self.min_relative_sharpness <= 1:
+            raise ValueError("Invalid relative sharpness threshold")
+        if not 0 < self.sharpness_update_rate <= 1:
+            raise ValueError("Invalid sharpness update rate")
 
 
 @dataclass(frozen=True)

@@ -84,7 +84,9 @@ def test_scheduler_counts_actual_detection_calls():
         if request.probe_identity:
             policy.record_probe(frame_id)
         policy.observe(
-            StateInput(pose_valid=True, detection_valid=request.detect, stable=True, matrix_ready=True)
+            StateInput(
+                pose_valid=True, detection_valid=request.detect, stable=True, matrix_ready=True
+            )
         )
     assert policy.state is TrackingState.TRACK
     assert policy.detections == 4

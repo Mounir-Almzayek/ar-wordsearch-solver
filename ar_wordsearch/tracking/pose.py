@@ -63,9 +63,7 @@ def estimate_pose(
     if not np.isfinite(pairs.grid).all() or not np.isfinite(pairs.frame).all():
         return PoseEstimate.failure("nonfinite_points"), empty
     try:
-        matrix, mask = cv2.findHomography(
-            pairs.grid, pairs.frame, cv2.RANSAC, cfg.ransac_px
-        )
+        matrix, mask = cv2.findHomography(pairs.grid, pairs.frame, cv2.RANSAC, cfg.ransac_px)
         if matrix is None or mask is None:
             return PoseEstimate.failure("homography_failed"), empty
         inliers = mask.ravel().astype(bool)

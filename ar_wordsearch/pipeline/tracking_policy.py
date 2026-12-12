@@ -36,9 +36,12 @@ class TrackingPolicy:
         cfg = self.config
         since = frame_id - self._last_detection if self._last_detection is not None else None
         retry = since is None or since >= cfg.retry_interval
-        search = self.state in (TrackingState.SEARCH, TrackingState.LOST)
-        detect = retry and (search or needs_refresh or since is None or since >= cfg.refresh_interval)
-        tracking = not search
+        search = self.state is TrackingState.SEARCH
+        lost = self.state is TrackingState.LOST
+        detect = not lost and retry and (
+            search or needs_refresh or since is None or since >= cfg.refresh_interval
+        )
+        tracking = not (search or lost)
         probe_due = (
             self._last_probe is None or frame_id - self._last_probe >= cfg.identity_probe_interval
         )

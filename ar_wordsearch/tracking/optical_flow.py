@@ -13,9 +13,7 @@ def _check_gray(image: GrayImage) -> None:
         raise ValueError("Expected a nonempty uint8 grayscale frame")
 
 
-def _seed_points(
-    gray: GrayImage, corners: Points, cfg: TrackingConfig
-) -> Points:
+def _seed_points(gray: GrayImage, corners: Points, cfg: TrackingConfig) -> Points:
     """Select features in spatial tiles, restricted to the visible polygon."""
     mask = np.zeros(gray.shape, dtype=np.uint8)
     cv2.fillConvexPoly(mask, np.rint(corners).astype(np.int32), 255)
@@ -58,9 +56,7 @@ class OpticalFlowTracker:
         self._corners_g: Points | None = None
         self._pose = PoseEstimate.failure("not_initialized")
 
-    def initialize(
-        self, gray: GrayImage, h_g2f: Matrix, corners_f: Points
-    ) -> PoseEstimate:
+    def initialize(self, gray: GrayImage, h_g2f: Matrix, corners_f: Points) -> PoseEstimate:
         """Seed from raw F corners and the supplied G→F homography."""
         self.reset()
         _check_gray(gray)
@@ -79,9 +75,7 @@ class OpticalFlowTracker:
         self._previous = gray.copy()
         self._corners_g = corners_g
         self._pairs = Correspondences(grid, points)
-        self._pose = PoseEstimate(
-            True, np.asarray(h_g2f, dtype=np.float64).copy(), corners
-        )
+        self._pose = PoseEstimate(True, np.asarray(h_g2f, dtype=np.float64).copy(), corners)
         return self._pose
 
     def _fail(self, reason: str) -> PoseEstimate:

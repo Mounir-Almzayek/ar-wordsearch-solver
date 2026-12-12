@@ -28,7 +28,7 @@ def _grid():
 def test_uniform_lighting_change_is_not_occlusion():
     reference = _grid()
     brighter = np.clip(reference.astype(np.int16) + 25, 0, 255).astype(np.uint8)
-    mask = estimate_occlusion(reference, brighter)
+    mask = estimate_occlusion(reference, brighter, (8, 8))
     assert mask.valid
     assert mask.coverage < 0.01
 
@@ -37,9 +37,10 @@ def test_occlusion_changes_cell_visibility():
     reference = _grid()
     current = reference.copy()
     current[:80, :] = 120
-    mask = estimate_occlusion(reference, current)
+    mask = estimate_occlusion(reference, current, (8, 8))
     assert mask.valid
-    assert mask.coverage > 0.01
+    assert mask.coverage == 0.25
+    assert mask.mask_g[:80, :].all()
     cells = visible_cells(mask, 8, 8, 40)
     assert not cells[0, 0]
     assert cells[-1, -1]

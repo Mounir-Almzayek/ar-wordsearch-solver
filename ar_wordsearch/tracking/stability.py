@@ -28,6 +28,7 @@ class StabilityGate:
         self._previous: Points | None = None
         self._count = 0
         self._stable = False
+        self._sharpness_baseline: float | None = None
 
     def update(self, gray_roi: GrayImage, corners_f: Points | None) -> StabilityObservation:
         """Use a native-resolution grayscale grid ROI; corner motion is in raw F."""
@@ -42,15 +43,25 @@ class StabilityGate:
             return StabilityObservation(False, 0.0, None, 0)
         sharpness = float(cv2.Laplacian(gray_roi, cv2.CV_64F).var())
         motion = (
-            None if self._previous is None
+            None
+            if self._previous is None
             else float(np.max(np.linalg.norm(corners - self._previous, axis=1)))
         )
         self._previous = corners.copy()
         cfg = self.config
         threshold = cfg.exit_motion_px if self._stable else cfg.enter_motion_px
-        if sharpness >= cfg.min_laplacian_variance and motion is not None and motion <= threshold:
+        floor = cfg.min_laplacian_variance
+        if self._sharpness_baseline is not None:
+            floor = max(floor, self._sharpness_baseline * cfg.min_relative_sharpness)
+        if sharpness >= floor and motion is not None and motion <= threshold:
             self._count = min(self._count + 1, cfg.stable_frames)
         else:
             self._count = 0
         self._stable = self._count >= cfg.stable_frames
+        if self._stable:
+            if self._sharpness_baseline is None:
+                self._sharpness_baseline = sharpness
+            else:
+                rate = cfg.sharpness_update_rate
+                self._sharpness_baseline += rate * (sharpness - self._sharpness_baseline)
         return StabilityObservation(self._stable, sharpness, motion, self._count)
