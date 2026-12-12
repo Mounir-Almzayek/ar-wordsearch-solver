@@ -33,9 +33,8 @@ def test_lost_or_suspected_identity_blocks_stale_solution():
     assert lifecycle.can_render(token, pose_valid=True, mask_valid=True)
     lifecycle.observe_identity(IdentityStatus.SUSPECT)
     assert not lifecycle.can_render(token, pose_valid=True, mask_valid=True)
-    assert lifecycle.accept_matrix(
-        _matrix("B"), puzzle_id=lifecycle.puzzle_id, stable=True
-    ) is None
+    rejected = lifecycle.accept_matrix(_matrix("B"), puzzle_id=lifecycle.puzzle_id, stable=True)
+    assert rejected is None
 
 
 def test_confirmed_swap_rejects_old_readings_and_old_solution():
@@ -46,9 +45,10 @@ def test_confirmed_swap_rejects_old_readings_and_old_solution():
     )
     assert lifecycle.observe_identity(IdentityStatus.CHANGED)
     assert lifecycle.puzzle_id != old_id
-    assert lifecycle.accept_matrix(
+    stale = lifecycle.accept_matrix(
         _matrix("A"), puzzle_id=old_id, stable=True, verified_clear_initial=True
-    ) is None
+    )
+    assert stale is None
     new_token = lifecycle.accept_matrix(
         _matrix("B"), puzzle_id=lifecycle.puzzle_id, stable=True, verified_clear_initial=True
     )
