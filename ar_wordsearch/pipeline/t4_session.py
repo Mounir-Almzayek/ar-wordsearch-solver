@@ -17,7 +17,7 @@ from ar_wordsearch.tracking.stability import StabilityGate, StabilityObservation
 
 from .content_lifecycle import ContentLifecycle, ContentVersion, LetterMatrix
 from .state import StateInput, TrackingState
-from .tracking_policy import TrackingPolicy
+from .tracking_policy import TrackingPolicy, WorkRequest
 from .voting import TemporalVoter
 
 GridShape = tuple[int, int]
@@ -76,6 +76,8 @@ def _canonical_corners(shape: GridShape, cell_px: int) -> Points:
 def _validate_detection(detection: Detection) -> bool:
     try:
         canonical = _canonical_corners(detection.shape, detection.cell_px)
+        if detection.corners_f.shape != (4, 2):
+            return False
         projected = project_points(detection.h_g2f, canonical)
         error = np.linalg.norm(projected - detection.corners_f, axis=1)
         return bool(np.max(error) <= 2.0)
@@ -92,7 +94,7 @@ def _warp(frame: GrayImage, pose: PoseEstimate, geometry: Detection) -> GrayImag
 
 def _quality_roi(frame: GrayImage, corners: Points) -> GrayImage:
     x, y, w, h = cv2.boundingRect(corners)
-    return frame[max(0, y):min(frame.shape[0], y + h), max(0, x):min(frame.shape[1], x + w)]
+    return frame[max(0, y) : min(frame.shape[0], y + h), max(0, x) : min(frame.shape[1], x + w)]
 
 
 class TrackingSession:
@@ -145,7 +147,9 @@ class TrackingSession:
         if self._challenge is not None:
             self._challenge.reset()
 
-    def _detect(self, frame: GrayImage, frame_id: int) -> PoseEstimate:
+    def _detect(
+        self, frame: GrayImage, frame_id: int, tracked: PoseEstimate
+    ) -> PoseEstimate:
         self.policy.record_detection(frame_id)
         candidate = self.detector(frame)
         if candidate is None or not _validate_detection(candidate):
@@ -161,19 +165,27 @@ class TrackingSession:
         ):
             self._lose()
             self._challenge = TemporalVoter(candidate.shape)
+        if tracked.valid and tracked.corners_f is not None:
+            diagonal = float(np.linalg.norm(tracked.corners_f[2] - tracked.corners_f[0]))
+            discrepancy = float(
+                np.max(np.linalg.norm(tracked.corners_f - candidate.corners_f, axis=1))
+            )
+            if discrepancy > max(4.0, 0.04 * diagonal):
+                # The detector disagrees with tracking: do not trust cached content.
+                self._lose()
         self._geometry = candidate
         self.tracker = fresh
         return pose
 
-    def _pose(self, frame: GrayImage, frame_id: int) -> tuple[PoseEstimate, bool]:
-        request = self.policy.request(frame_id, needs_refresh=self.tracker.needs_refresh)
+    def _pose(
+        self, frame: GrayImage, frame_id: int, request: WorkRequest
+    ) -> PoseEstimate:
         pose = self.tracker.update(frame) if request.track else PoseEstimate.failure("waiting")
-        detected = request.detect
-        if detected:
-            refreshed = self._detect(frame, frame_id)
+        if request.detect:
+            refreshed = self._detect(frame, frame_id, pose)
             if refreshed.valid:
                 pose = refreshed
-        return pose, detected
+        return pose
 
     def _read(
         self, grid: GrayImage, visible: np.ndarray, voter: TemporalVoter
@@ -229,8 +241,11 @@ class TrackingSession:
             self._challenge.reset()
         mismatch = candidate is not None and candidate != self._matrix
         status = self.identity.observe(
-            grid, shape, np.ones(shape, bool) if verified_clear else visible,
-            stable=True, content_mismatch=mismatch,
+            grid,
+            shape,
+            np.ones(shape, bool) if verified_clear else visible,
+            stable=True,
+            content_mismatch=mismatch,
         )
         if status in (IdentityStatus.UNKNOWN, IdentityStatus.SUSPECT) or mismatch:
             self.content.observe_identity(IdentityStatus.SUSPECT)
@@ -259,20 +274,33 @@ class TrackingSession:
             raise ValueError("Expected uint8 grayscale frame")
         self._last_frame = frame_id
         started = perf_counter()
-        pose, detected = self._pose(frame, frame_id)
+        request = self.policy.request(frame_id, needs_refresh=self.tracker.needs_refresh)
+        pose = self._pose(frame, frame_id, request)
+        detected = request.detect
         if not pose.valid or self._geometry is None or pose.corners_f is None:
             self._lose()
             state = self.policy.observe(StateInput())
             return SessionResult(
-                frame_id, state, pose, None, None, self._identity_status,
-                self.content.version, None, False, detected, False,
+                frame_id,
+                state,
+                pose,
+                None,
+                None,
+                self._identity_status,
+                self.content.version,
+                None,
+                False,
+                detected,
+                False,
                 (perf_counter() - started) * 1000,
             )
         geometry = self._geometry
         quality = self.stability.update(_quality_roi(frame, pose.corners_f), pose.corners_f)
         grid = _warp(frame, pose, geometry)
         mask = None
-        visible = np.ones(geometry.shape, bool) if verified_clear else np.zeros(geometry.shape, bool)
+        visible = (
+            np.ones(geometry.shape, bool) if verified_clear else np.zeros(geometry.shape, bool)
+        )
         if (
             self._reference is not None
             and self._reference.shape == grid.shape
@@ -281,12 +309,19 @@ class TrackingSession:
         ):
             mask = estimate_occlusion(self._reference, grid, geometry.shape)
             visible = visible_cells(mask, *geometry.shape, geometry.cell_px)
-        probe = self.policy.request(frame_id).probe_identity
+            if not mask.valid:
+                self.content.observe_identity(IdentityStatus.SUSPECT)
+                self._identity_status = IdentityStatus.SUSPECT
+        probe = request.probe_identity
         if probe:
             self.policy.record_probe(frame_id)
         reading_ran, replacement = self._assess_identity(
-            grid, geometry, visible, stable=quality.stable,
-            probe=probe or detected, verified_clear=verified_clear,
+            grid,
+            geometry,
+            visible,
+            stable=quality.stable,
+            probe=probe or detected,
+            verified_clear=verified_clear,
         )
         search = None
         changed_identity = replacement is not None
@@ -302,14 +337,16 @@ class TrackingSession:
             if candidate is not None and self._bootstrap(grid, geometry, candidate) is not None:
                 search = candidate
                 mask = estimate_occlusion(grid, grid, geometry.shape)
-        if not quality.stable:
-            if self._voter is not None:
+        if not quality.stable or not verified_clear:
+            if self._reference is None and self._voter is not None:
                 self._voter.reset()
             if self._challenge is not None:
                 self._challenge.reset()
         state = self.policy.observe(
             StateInput(
-                pose_valid=True, detection_valid=detected, stable=quality.stable,
+                pose_valid=True,
+                detection_valid=detected,
+                stable=quality.stable,
                 matrix_ready=self.content.version is not None,
                 identity_suspect=self._identity_status is IdentityStatus.SUSPECT,
                 identity_changed=changed_identity,
@@ -319,7 +356,16 @@ class TrackingSession:
             self.content.version, pose_valid=pose.valid, mask_valid=mask is not None and mask.valid
         )
         return SessionResult(
-            frame_id, state, pose, quality, mask, self._identity_status,
-            self.content.version, search, allowed, detected, reading_ran,
+            frame_id,
+            state,
+            pose,
+            quality,
+            mask,
+            self._identity_status,
+            self.content.version,
+            search,
+            allowed,
+            detected,
+            reading_ran,
             (perf_counter() - started) * 1000,
         )

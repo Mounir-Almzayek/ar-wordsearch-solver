@@ -13,8 +13,13 @@ def _grid(letter):
     for row in range(8):
         for col in range(8):
             cv2.putText(
-                grid, letter, (col * 32 + 5, row * 32 + 24),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, 25, 2,
+                grid,
+                letter,
+                (col * 32 + 5, row * 32 + 24),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                25,
+                2,
             )
     return grid
 
@@ -42,7 +47,8 @@ def _setup():
         return image
 
     session = TrackingSession(
-        detect, read,
+        detect,
+        read,
         stability=StabilityConfig(stable_frames=2),
         policy=PolicyConfig(identity_probe_interval=2),
     )
@@ -91,3 +97,25 @@ def test_session_refuses_unverified_bootstrap():
     assert current["reads"] == 0
     assert not any(result.overlay_allowed for result in results)
     assert not any(result.matrix_to_search is not None for result in results)
+
+
+
+def test_session_ignores_duplicate_frame_id():
+    session, _, frame = _setup()
+    session.step(frame(), 0)
+    try:
+        session.step(frame(), 0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("A duplicate frame must not vote twice")
+
+
+def test_session_hides_solution_during_broad_ambiguous_change():
+    session, current, frame = _setup()
+    results = [session.step(frame(), i, verified_clear=True) for i in range(20)]
+    assert results[-1].overlay_allowed
+    current["letter"] = "B"
+    changed = session.step(frame(), 20, verified_clear=False)
+    assert not changed.overlay_allowed
+    assert changed.matrix_to_search is None

@@ -16,6 +16,7 @@ class OcclusionConfig:
     max_coverage: float = 0.45
     cell_hidden_fraction: float = 0.12
     structure_correlation: float = 0.72
+    local_change_correlation: float = 0.92
     min_structure_std: float = 8.0
 
     def __post_init__(self) -> None:
@@ -23,8 +24,10 @@ class OcclusionConfig:
             raise ValueError("Invalid occlusion thresholds")
         if not 0 < self.cell_hidden_fraction <= self.max_coverage <= 1:
             raise ValueError("Invalid occlusion coverage")
-        if not 0 < self.structure_correlation < 1 or self.min_structure_std <= 0:
+        if not 0 < self.structure_correlation < self.local_change_correlation <= 1:
             raise ValueError("Invalid structure thresholds")
+        if self.min_structure_std <= 0:
+            raise ValueError("Invalid reference texture threshold")
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ def estimate_occlusion(
     # A preserved glyph pattern under dimmer light is not an opaque object.
     # Strong local pixel evidence still protects flat or uninformative cells.
     local_change = fractions >= cfg.cell_hidden_fraction
-    hidden = structural_loss | (local_change & ~textured)
+    hidden = structural_loss | (local_change & (~textured | (correlation < cfg.local_change_correlation)))
     result = hidden.repeat(cell_h, axis=0).repeat(cell_w, axis=1)
     coverage = float(result.mean())
     return OcclusionEstimate(result, coverage, coverage <= cfg.max_coverage)
