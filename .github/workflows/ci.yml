@@ -56,7 +56,9 @@ jobs:
 
       - name: T4 synthetic benchmark
         if: always()
-        run: python -m scripts.benchmark_tracking --frames 120
+        run: |
+          python -m scripts.benchmark_tracking --frames 120
+          python -m scripts.benchmark_t4_session
       - name: Preserve benchmark
         if: always()
         uses: actions/upload-artifact@v4

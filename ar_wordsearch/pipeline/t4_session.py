@@ -358,8 +358,7 @@ class TrackingSession:
                 stable=quality.stable,
                 matrix_ready=self.content.version is not None,
                 identity_suspect=(
-                    self._reference is not None
-                    and self._identity_status is not IdentityStatus.SAME
+                    self._reference is not None and self._identity_status is not IdentityStatus.SAME
                 ),
                 identity_changed=changed_identity,
             )

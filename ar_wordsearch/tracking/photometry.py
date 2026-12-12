@@ -31,8 +31,11 @@ def cell_structure(
     reference: GrayImage, current: GrayImage, shape: tuple[int, int]
 ) -> tuple[np.ndarray, np.ndarray]:
     """Local correlation is invariant to positive affine illumination changes."""
+    _check_pair(reference, current)
     rows, cols = shape
     h, w = reference.shape
+    if min(rows, cols) < 1 or h % rows or w % cols:
+        raise ValueError("Invalid canonical grid dimensions")
     ch, cw = h // rows, w // cols
 
     def cells(image: GrayImage) -> np.ndarray:

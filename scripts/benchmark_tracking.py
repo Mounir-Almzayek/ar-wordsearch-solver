@@ -22,9 +22,9 @@ SEED = 7
 SCENARIOS = ("static", "motion", "occlusion")
 
 
-def make_grid() -> np.ndarray:
+def make_grid(seed: int = SEED) -> np.ndarray:
     """Generate an independent textured letter grid, not a supplied solution."""
-    rng = np.random.default_rng(SEED)
+    rng = np.random.default_rng(seed)
     grid = np.full((GRID_SIDE, GRID_SIDE), 232, np.uint8)
     cell = GRID_SIDE // CELLS
     for row in range(CELLS):
