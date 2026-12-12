@@ -91,3 +91,18 @@ class PolicyConfig:
             raise ValueError("Intervals must be positive")
         if self.quality_refresh_interval < 5 or self.refresh_interval < 5:
             raise ValueError("Valid tracking refresh must be rate-limited")
+
+
+@dataclass(frozen=True)
+class SessionConfig:
+    """Tolerances for detector adapters and conflicting refresh observations."""
+
+    detection_tolerance_px: float = 2.0
+    refresh_min_tolerance_px: float = 4.0
+    refresh_diagonal_fraction: float = 0.04
+
+    def __post_init__(self) -> None:
+        if min(self.detection_tolerance_px, self.refresh_min_tolerance_px) <= 0:
+            raise ValueError("Invalid detector tolerance")
+        if not 0 < self.refresh_diagonal_fraction < 1:
+            raise ValueError("Invalid refresh tolerance fraction")

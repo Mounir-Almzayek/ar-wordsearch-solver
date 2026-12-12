@@ -117,8 +117,9 @@ def main() -> None:
                 roi = gray
                 if pose.valid and pose.corners_f is not None:
                     x, y, w, h = cv2.boundingRect(pose.corners_f)
-                    roi = gray[max(0, y) : min(gray.shape[0], y + h),
-                               max(0, x) : min(gray.shape[1], x + w)]
+                    roi = gray[
+                        max(0, y) : min(gray.shape[0], y + h), max(0, x) : min(gray.shape[1], x + w)
+                    ]
                 quality = gate.update(roi, pose.corners_f)
                 if pose.valid:
                     grid = cv2.warpPerspective(gray, np.linalg.inv(pose.h_g2f), (width, height))

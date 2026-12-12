@@ -99,7 +99,6 @@ def test_session_refuses_unverified_bootstrap():
     assert not any(result.matrix_to_search is not None for result in results)
 
 
-
 def test_session_ignores_duplicate_frame_id():
     session, _, frame = _setup()
     session.step(frame(), 0)

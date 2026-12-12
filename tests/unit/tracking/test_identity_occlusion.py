@@ -88,7 +88,6 @@ def test_light_colored_occluder_destroys_structure():
     assert not mask.mask_g[80:].any()
 
 
-
 def test_narrow_dark_pen_masks_intersected_cells():
     reference = _grid()
     current = reference.copy()
@@ -97,3 +96,12 @@ def test_narrow_dark_pen_masks_intersected_cells():
     assert mask.valid
     assert mask.mask_g[52:61].mean() >= 0.875
     assert not mask.mask_g[160:].any()
+
+
+def test_identity_preserves_structure_under_affine_shadow():
+    gate = IdentityGate()
+    reference = _grid()
+    gate.set_reference(reference, (8, 8))
+    current = (reference.astype(np.float32) * 0.55 + 12).astype(np.uint8)
+    visible = np.ones((8, 8), bool)
+    assert gate.observe(current, (8, 8), visible, stable=True) is IdentityStatus.SAME

@@ -7,7 +7,12 @@ from time import perf_counter
 import cv2
 import numpy as np
 
-from ar_wordsearch.tracking.config import PolicyConfig, StabilityConfig, TrackingConfig
+from ar_wordsearch.tracking.config import (
+    PolicyConfig,
+    SessionConfig,
+    StabilityConfig,
+    TrackingConfig,
+)
 from ar_wordsearch.tracking.identity import IdentityGate, IdentityStatus
 from ar_wordsearch.tracking.models import GrayImage, Matrix, Points, PoseEstimate
 from ar_wordsearch.tracking.occlusion import OcclusionEstimate, estimate_occlusion, visible_cells
@@ -73,14 +78,14 @@ def _canonical_corners(shape: GridShape, cell_px: int) -> Points:
     )
 
 
-def _validate_detection(detection: Detection) -> bool:
+def _validate_detection(detection: Detection, tolerance_px: float) -> bool:
     try:
         canonical = _canonical_corners(detection.shape, detection.cell_px)
         if detection.corners_f.shape != (4, 2):
             return False
         projected = project_points(detection.h_g2f, canonical)
         error = np.linalg.norm(projected - detection.corners_f, axis=1)
-        return bool(np.max(error) <= 2.0)
+        return bool(np.max(error) <= tolerance_px)
     except (ValueError, TypeError, np.linalg.LinAlgError):
         return False
 
@@ -114,7 +119,9 @@ class TrackingSession:
         tracking: TrackingConfig | None = None,
         stability: StabilityConfig | None = None,
         policy: PolicyConfig | None = None,
+        session: SessionConfig | None = None,
     ) -> None:
+        self.config = session or SessionConfig()
         self.detector = detector
         self.reader = reader
         self.tracker = OpticalFlowTracker(tracking)
@@ -147,12 +154,12 @@ class TrackingSession:
         if self._challenge is not None:
             self._challenge.reset()
 
-    def _detect(
-        self, frame: GrayImage, frame_id: int, tracked: PoseEstimate
-    ) -> PoseEstimate:
+    def _detect(self, frame: GrayImage, frame_id: int, tracked: PoseEstimate) -> PoseEstimate:
         self.policy.record_detection(frame_id)
         candidate = self.detector(frame)
-        if candidate is None or not _validate_detection(candidate):
+        if candidate is None or not _validate_detection(
+            candidate, self.config.detection_tolerance_px
+        ):
             return PoseEstimate.failure("detector_no_valid_geometry")
         # A failed refresh must not destroy an otherwise good tracker.
         fresh = OpticalFlowTracker(self.tracker.config)
@@ -170,16 +177,18 @@ class TrackingSession:
             discrepancy = float(
                 np.max(np.linalg.norm(tracked.corners_f - candidate.corners_f, axis=1))
             )
-            if discrepancy > max(4.0, 0.04 * diagonal):
+            tolerance = max(
+                self.config.refresh_min_tolerance_px,
+                self.config.refresh_diagonal_fraction * diagonal,
+            )
+            if discrepancy > tolerance:
                 # The detector disagrees with tracking: do not trust cached content.
                 self._lose()
         self._geometry = candidate
         self.tracker = fresh
         return pose
 
-    def _pose(
-        self, frame: GrayImage, frame_id: int, request: WorkRequest
-    ) -> PoseEstimate:
+    def _pose(self, frame: GrayImage, frame_id: int, request: WorkRequest) -> PoseEstimate:
         pose = self.tracker.update(frame) if request.track else PoseEstimate.failure("waiting")
         if request.detect:
             refreshed = self._detect(frame, frame_id, pose)
@@ -348,7 +357,10 @@ class TrackingSession:
                 detection_valid=detected,
                 stable=quality.stable,
                 matrix_ready=self.content.version is not None,
-                identity_suspect=self._identity_status is IdentityStatus.SUSPECT,
+                identity_suspect=(
+                    self._reference is not None
+                    and self._identity_status is not IdentityStatus.SAME
+                ),
                 identity_changed=changed_identity,
             )
         )
