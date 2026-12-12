@@ -8,8 +8,8 @@ from time import perf_counter
 import cv2
 import numpy as np
 
-from ar_wordsearch.tracking.clarity import ClarityConfig, measure_cells
-from ar_wordsearch.tracking.config import TrackingConfig
+from ar_wordsearch.tracking.clarity import ClarityConfig, ClearGridGate, measure_cells
+from ar_wordsearch.tracking.config import StabilityConfig, TrackingConfig
 from ar_wordsearch.tracking.optical_flow import OpticalFlowTracker
 from ar_wordsearch.tracking.pose import project_points
 
@@ -37,13 +37,13 @@ def variants(grid: np.ndarray):
     yield "clean", grid, True
     yield "dim", (grid.astype(np.float32) * 0.55 + 12).astype(np.uint8), True
     shadow = grid.copy()
-    shadow[:, :grid.shape[1] // 2] = (
-        shadow[:, :grid.shape[1] // 2].astype(np.float32) * 0.55 + 12
+    shadow[:, : grid.shape[1] // 2] = (
+        shadow[:, : grid.shape[1] // 2].astype(np.float32) * 0.55 + 12
     ).astype(np.uint8)
     yield "half_shadow", shadow, True
     yield "blur", cv2.GaussianBlur(grid, (15, 15), 4), False
     covered = grid.copy()
-    covered[:grid.shape[0] // 4] = 130
+    covered[: grid.shape[0] // 4] = 130
     yield "quarter_cover", covered, False
     yield "blank", np.full_like(grid, 220), False
 
@@ -54,14 +54,31 @@ def calibration(grid: np.ndarray, cells: int, name: str, split: str) -> list[dic
     for condition, image, expected in variants(grid):
         plausible, contrast, ink = measure_cells(image, (cells, cells), cfg)
         sharpness = float(cv2.Laplacian(image, cv2.CV_64F).var())
-        predicted = bool(plausible.all() and sharpness >= 65)
+        gate = ClearGridGate(cfg)
+        side = image.shape[0] - 1
+        corners = np.array([[0, 0], [side, 0], [side, side], [0, side]], np.float32)
+        for _ in range(cfg.stable_observations):
+            observation = gate.update(
+                image,
+                (cells, cells),
+                corners,
+                image.shape,
+                stable=sharpness >= StabilityConfig().min_laplacian_variance,
+            )
+        predicted = observation.ready
         records.append(
             {
-                "reference": name, "split": split, "condition": condition,
-                "expected_clear": expected, "predicted_clear": predicted,
-                "plausible_cells": int(plausible.sum()), "total_cells": cells**2,
-                "min_contrast": float(contrast.min()), "min_ink": float(ink.min()),
-                "max_ink": float(ink.max()), "canonical_laplacian_variance": sharpness,
+                "reference": name,
+                "split": split,
+                "condition": condition,
+                "expected_clear": expected,
+                "predicted_clear": predicted,
+                "plausible_cells": int(plausible.sum()),
+                "total_cells": cells**2,
+                "min_contrast": float(contrast.min()),
+                "min_ink": float(ink.min()),
+                "max_ink": float(ink.max()),
+                "canonical_laplacian_variance": sharpness,
             }
         )
     return records
@@ -121,7 +138,9 @@ def replay(path: Path, truth: list, *, keyframe: bool) -> dict:
     finally:
         cap.release()
     return {
-        "frames": count, "valid_pose_frames": count - invalid, "oracle_recoveries": invalid,
+        "frames": count,
+        "valid_pose_frames": count - invalid,
+        "oracle_recoveries": invalid,
         "accurate_frames_le_5px": sum(x <= 5 for x in errors),
         "median_corner_rmse_px": float(np.median(errors)) if errors else None,
         "p95_corner_rmse_px": float(np.percentile(errors, 95)) if errors else None,
@@ -143,7 +162,9 @@ def rotation_pairs(grid: np.ndarray, *, keyframe: bool) -> list[dict]:
         error = None
         if pose.valid and pose.corners_f is not None:
             error = float(np.sqrt(np.mean(np.sum((pose.corners_f - corners) ** 2, axis=1))))
-        results.append({"angle": angle, "valid": pose.valid, "rmse_px": error, "reason": pose.reason})
+        results.append(
+            {"angle": angle, "valid": pose.valid, "rmse_px": error, "reason": pose.reason}
+        )
     return results
 
 
@@ -179,7 +200,18 @@ def main() -> None:
     }
     rendered = json.dumps(summary, indent=2)
     (OUTPUT / "reference_summary.json").write_text(rendered + "\n", encoding="utf-8")
-    print(json.dumps({"calibration_correct": sum(r["expected_clear"] == r["predicted_clear"] for r in calibration_rows), "total": len(calibration_rows), "rotation": results}, indent=2))
+    print(
+        json.dumps(
+            {
+                "calibration_correct": sum(
+                    r["expected_clear"] == r["predicted_clear"] for r in calibration_rows
+                ),
+                "total": len(calibration_rows),
+                "rotation": results,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

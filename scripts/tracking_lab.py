@@ -130,7 +130,10 @@ def main() -> None:
                 if pose.valid:
                     grid = cv2.warpPerspective(gray, np.linalg.inv(pose.h_g2f), (width, height))
                     clarity = clarity_gate.update(
-                        grid, (args.rows, args.cols), pose.corners_f, gray.shape,
+                        grid,
+                        (args.rows, args.cols),
+                        pose.corners_f,
+                        gray.shape,
                         stable=quality.stable,
                     )
                     if reference is None and clarity.ready:

@@ -61,6 +61,7 @@ class OpticalFlowTracker:
         self._pose = PoseEstimate.failure("not_initialized")
         self.keyframe.reset()
         self._updates = 0
+        self._anchor_corners: Points | None = None
 
     def initialize(self, gray: GrayImage, h_g2f: Matrix, corners_f: Points) -> PoseEstimate:
         """Seed from raw F corners and the supplied G→F homography."""
@@ -90,6 +91,7 @@ class OpticalFlowTracker:
         self._pose = PoseEstimate(True, np.asarray(h_g2f, dtype=np.float64).copy(), corners)
         if self.config.use_keyframe:
             self.keyframe.initialize(gray, h_g2f, corners, corners_g)
+            self._anchor_corners = corners.copy()
         return self._pose
 
     def _fail(self, reason: str) -> PoseEstimate:
@@ -108,12 +110,22 @@ class OpticalFlowTracker:
         pose = self._update_lk(gray)
         self._updates += 1
         appearance_ok = (
-            pose.valid and pose.corners_f is not None
-            and (not self.config.use_keyframe or self.keyframe.appearance_valid(gray, pose.corners_f))
+            pose.valid
+            and pose.corners_f is not None
+            and (
+                not self.config.use_keyframe or self.keyframe.appearance_valid(gray, pose.corners_f)
+            )
         )
-        if self.config.use_keyframe and (
-            not appearance_ok or self._updates % self.keyframe.config.check_interval == 0
-        ):
+        anchor_motion = 0.0
+        if self._anchor_corners is not None and pose.corners_f is not None:
+            anchor_motion = float(
+                np.max(np.linalg.norm(pose.corners_f - self._anchor_corners, axis=1))
+            )
+        drift_check = (
+            self._updates % self.keyframe.config.check_interval == 0
+            and anchor_motion >= self.keyframe.config.anchor_motion_px
+        )
+        if self.config.use_keyframe and (not appearance_ok or drift_check):
             recovered = self.keyframe.recover(gray, previous_corners, self.config)
             if recovered.valid and recovered.corners_f is not None:
                 correction = (
@@ -124,6 +136,12 @@ class OpticalFlowTracker:
                 )
                 if correction and self._adopt_recovery(gray, recovered):
                     return recovered
+                if not correction:
+                    self._anchor_corners = recovered.corners_f.copy()
+            if not appearance_ok and pose.valid:
+                reoriented = self.keyframe.correct_orientation(gray, pose)
+                if reoriented.valid and self._adopt_recovery(gray, reoriented):
+                    return reoriented
         if not pose.valid:
             return self._fail(pose.reason)
         if not appearance_ok:
@@ -143,6 +161,7 @@ class OpticalFlowTracker:
         self._pairs = Correspondences(grid, points)
         self._previous = gray.copy()
         self._pose = pose
+        self._anchor_corners = pose.corners_f.copy()
         return True
 
     def _update_lk(self, gray: GrayImage) -> PoseEstimate:
