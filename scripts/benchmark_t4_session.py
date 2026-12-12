@@ -20,9 +20,7 @@ OUTPUT = Path("results/tracking")
 
 def _letters(seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
-    return np.array([chr(int(rng.integers(65, 91))) for _ in range(CELLS**2)]).reshape(
-        CELLS, CELLS
-    )
+    return np.array([chr(int(rng.integers(65, 91))) for _ in range(CELLS**2)]).reshape(CELLS, CELLS)
 
 
 def run() -> tuple[list[dict], dict]:
