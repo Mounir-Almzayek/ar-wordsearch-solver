@@ -32,10 +32,12 @@ jobs:
       - name: Lint
         run: python -m ruff check .
       - name: Formatting
-        run: python -m ruff format --check .
+        run: python -m ruff format --diff .
       - name: Compile
+        if: always()
         run: python -m compileall -q ar_wordsearch
       - name: Tests
+        if: always()
         shell: bash
         run: |
           set +e
