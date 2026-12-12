@@ -15,12 +15,16 @@ class OcclusionConfig:
     smoothing_sigma: float = 2.0
     max_coverage: float = 0.45
     cell_hidden_fraction: float = 0.12
+    structure_correlation: float = 0.72
+    min_structure_std: float = 8.0
 
     def __post_init__(self) -> None:
         if min(self.residual_threshold, self.edge_threshold, self.smoothing_sigma) <= 0:
             raise ValueError("Invalid occlusion thresholds")
         if not 0 < self.cell_hidden_fraction <= self.max_coverage <= 1:
             raise ValueError("Invalid occlusion coverage")
+        if not 0 < self.structure_correlation < 1 or self.min_structure_std <= 0:
+            raise ValueError("Invalid structure thresholds")
 
 
 @dataclass(frozen=True)
@@ -47,9 +51,34 @@ def normalized_difference(reference: GrayImage, current: GrayImage) -> np.ndarra
     """Remove smooth additive illumination differences, not high-frequency structure."""
     _check_pair(reference, current)
     delta = current.astype(np.float32) - reference.astype(np.float32)
-    sigma = max(3.0, min(reference.shape) / 12)
-    background = cv2.GaussianBlur(delta, (0, 0), sigmaX=sigma)
+    # Box filtering estimates smooth illumination at constant cost per pixel.
+    width = max(7, 2 * round(min(reference.shape) / 12) + 1)
+    background = cv2.blur(delta, (width, width))
     return np.abs(delta - background)
+
+
+def _cell_structure(
+    reference: GrayImage, current: GrayImage, shape: tuple[int, int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Local correlation is invariant to positive affine illumination changes."""
+    rows, cols = shape
+    h, w = reference.shape
+    ch, cw = h // rows, w // cols
+
+    def cells(image: GrayImage) -> np.ndarray:
+        softened = cv2.GaussianBlur(image, (3, 3), 0.8).astype(np.float32)
+        blocks = softened.reshape(rows, ch, cols, cw).transpose(0, 2, 1, 3)
+        return blocks.reshape(rows, cols, -1)
+
+    ref = cells(reference)
+    cur = cells(current)
+    ref -= ref.mean(axis=-1, keepdims=True)
+    cur -= cur.mean(axis=-1, keepdims=True)
+    ref_std = np.sqrt(np.mean(ref * ref, axis=-1))
+    cur_std = np.sqrt(np.mean(cur * cur, axis=-1))
+    covariance = np.mean(ref * cur, axis=-1)
+    correlation = covariance / np.maximum(ref_std * cur_std, 1e-6)
+    return correlation, ref_std
 
 
 def estimate_occlusion(
@@ -85,7 +114,13 @@ def estimate_occlusion(
         cv2.drawContours(mask, contours, -1, 1, cv2.FILLED)
     # Hide the entire affected cell rather than drawing through an occluder's interior.
     fractions = mask.reshape(rows, cell_h, cols, cell_w).mean(axis=(1, 3))
-    hidden = fractions >= cfg.cell_hidden_fraction
+    correlation, reference_std = _cell_structure(reference, current, grid_shape)
+    textured = reference_std >= cfg.min_structure_std
+    structural_loss = textured & (correlation < cfg.structure_correlation)
+    # A preserved glyph pattern under dimmer light is not an opaque object.
+    # Strong local pixel evidence still protects flat or uninformative cells.
+    local_change = fractions >= cfg.cell_hidden_fraction
+    hidden = structural_loss | (local_change & ~textured)
     result = hidden.repeat(cell_h, axis=0).repeat(cell_w, axis=1)
     coverage = float(result.mean())
     return OcclusionEstimate(result, coverage, coverage <= cfg.max_coverage)

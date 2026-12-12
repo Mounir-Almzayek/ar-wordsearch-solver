@@ -67,3 +67,23 @@ def test_identity_requires_independent_confirmation():
     assert result is IdentityStatus.CHANGED
     gate.reset()
     assert gate.observe(other, (8, 8), visible, stable=True) is IdentityStatus.UNKNOWN
+
+
+
+def test_affine_shadow_preserving_glyphs_is_not_occlusion():
+    reference = _grid()
+    current = reference.copy()
+    current[:, :160] = (reference[:, :160].astype(np.float32) * 0.55 + 12).astype(np.uint8)
+    mask = estimate_occlusion(reference, current, (8, 8))
+    assert mask.valid
+    assert mask.coverage <= 0.125
+
+
+def test_light_colored_occluder_destroys_structure():
+    reference = _grid()
+    current = reference.copy()
+    current[:80, :] = 205
+    mask = estimate_occlusion(reference, current, (8, 8))
+    assert mask.valid
+    assert mask.mask_g[:80].all()
+    assert not mask.mask_g[80:].any()
