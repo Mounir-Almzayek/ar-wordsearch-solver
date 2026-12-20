@@ -105,3 +105,17 @@ def test_identity_preserves_structure_under_affine_shadow():
     current = (reference.astype(np.float32) * 0.55 + 12).astype(np.uint8)
     visible = np.ones((8, 8), bool)
     assert gate.observe(current, (8, 8), visible, stable=True) is IdentityStatus.SAME
+
+
+def test_interrupted_mismatch_does_not_accumulate_confirmation():
+    gate = IdentityGate()
+    reference = _grid()
+    visible = np.ones((8, 8), bool)
+    gate.set_reference(reference, (8, 8))
+    other = np.full_like(reference, 120)
+    for _ in range(5):
+        assert (
+            gate.observe(other, (8, 8), visible, stable=True, content_mismatch=True)
+            is IdentityStatus.SUSPECT
+        )
+        gate.interrupt()

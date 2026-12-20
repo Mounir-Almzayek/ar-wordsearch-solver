@@ -10,4 +10,6 @@
 
 | 2026-12-12 | T4 / Mounir | Documentation consolidation | ChatGPT consolidated the design around the current implementation and removed incremental release labels. | Documentation only; measured historical comparisons and Git history preserved. | Review documentation diff. |
 
+| 2026-12-20 | T4 / Mounir | Teammate integration review | ChatGPT reviewed pinned T2/T3 sources, authored T4-local coordinate/evidence adapters, refresh alignment, unified voting threshold, mismatch interruption, conservative reader-audit scheduling, tests and a diagnostic composition using the actual teammate algorithms. | No shared contract, teammate implementation, main or task status changed; thresholds and orientation memo are provisional; measured on supplied static reference images, not physical video. | 79 tests passed in the temporary combined checkout (including teammate tests); 48 tests passed in isolated T4; see docs/tracking/team-integration.md for reproduction, limitations and measured results. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.

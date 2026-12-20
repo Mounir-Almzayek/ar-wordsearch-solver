@@ -51,6 +51,10 @@ class IdentityGate:
         self._shape: tuple[int, int] | None = None
         self._mismatches = 0
 
+    def interrupt(self) -> None:
+        """Break consecutive mismatch confirmation without dropping the reference."""
+        self._mismatches = 0
+
     def set_reference(self, grid: GrayImage, shape: tuple[int, int]) -> None:
         """Caller guarantees a stable, clear, correctly oriented reference."""
         self._validate_grid(grid, shape)
@@ -96,6 +100,7 @@ class IdentityGate:
             mismatch = True
         else:
             if grid.shape != self._reference.shape:
+                self.interrupt()
                 return IdentityStatus.UNKNOWN
             residual = normalized_difference(self._reference, grid)
             rows, cols = shape

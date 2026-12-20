@@ -81,3 +81,7 @@ python -m scripts.benchmark_t4_session
 
 State histogram: SEARCH 10, LOCK 15, READ 3, TRACK 211, LOST 1. Diagnostic run passed 33 tests; formatting-only issue was subsequently corrected. No claim is made of end-to-end accuracy, physical-camera performance, or actual automatic replacement/clear-grid verification. Keep the issue open until live tests and team integration.
 
+
+## Teammate integration
+
+See [team-integration.md](team-integration.md) for the 2026-12-20 reference-image composition with actual T2 and T3 code, rather than mock detector/reader callbacks.

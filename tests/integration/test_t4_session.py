@@ -137,3 +137,87 @@ def test_automatic_gate_blocks_covered_bootstrap_even_with_oracle_reader():
         assert not result.overlay_allowed
         assert result.matrix_to_search is None
     assert current["reads"] == 0
+
+
+def test_low_confidence_reader_uses_one_consistent_threshold_and_preserves_evidence():
+    from ar_wordsearch.tracking.config import SessionConfig
+
+    session, _, frame = _setup()
+    original_reader = session.reader
+    evidence = np.full((8, 8), "raw top-three evidence", dtype=object)
+
+    def ambiguous_reader(grid):
+        result = original_reader(grid)
+        return Reading(result.letters, np.full((8, 8), 0.02), result.visible, evidence)
+
+    session.reader = ambiguous_reader
+    session.config = SessionConfig(min_reader_confidence=0.01, min_current_agreement=1.0)
+    results = [session.step(frame(), i) for i in range(20)]
+    accepted = [result for result in results if result.matrix_to_search is not None]
+    assert len(accepted) == 1 and results[-1].overlay_allowed
+    assert np.array_equal(accepted[0].search_evidence, evidence)
+    assert not accepted[0].search_evidence.flags.writeable
+    assert all(r.search_evidence is None for r in results if r.matrix_to_search is None)
+
+
+def test_refresh_with_new_cell_raster_keeps_content_and_search_token():
+    session, _, frame = _setup()
+    original_detector = session.detector
+    results = [session.step(frame(), i) for i in range(20)]
+    token = results[-1].version
+    original = original_detector(frame())
+    assert original is not None
+
+    def detect(_frame):
+        shape, p = original.shape, 48
+        width, height = shape[1] * p, shape[0] * p
+        canonical = np.float32([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]])
+        h = cv2.getPerspectiveTransform(canonical, original.corners_f)
+        return Detection(h, original.corners_f, shape, p)
+
+    session.detector = detect
+    resumed = [session.step(frame(), i) for i in range(20, 70)]
+    assert resumed[-1].overlay_allowed
+    assert resumed[-1].version == token
+    assert not any(result.matrix_to_search is not None for result in resumed)
+
+
+def test_reader_candidate_evidence_never_attached_to_a_different_voted_letter():
+    session, _, frame = _setup()
+    original_reader = session.reader
+    evidence = np.full((8, 8), "raw candidates", dtype=object)
+    reads = 0
+
+    def reader(grid):
+        nonlocal reads
+        reads += 1
+        data = original_reader(grid)
+        letters = data.letters.copy()
+        confidence = data.confidence.copy()
+        if reads % 3 == 0:
+            letters[0, 0] = "B"  # differs from consensus at the first possible commit
+            confidence[0, 0] = 0.4
+        return Reading(letters, confidence, data.visible, evidence)
+
+    session.reader = reader
+    results = [session.step(frame(), i) for i in range(20)]
+    accepted = [r for r in results if r.matrix_to_search is not None]
+    assert len(accepted) == 1
+    assert accepted[0].matrix_to_search[0][0] == "A"
+    assert accepted[0].search_evidence is not None
+    assert results[-1].overlay_allowed
+
+
+def test_identity_probes_skip_unchanged_grid_but_force_periodic_read_audit():
+    from ar_wordsearch.tracking.config import SessionConfig
+
+    session, current, frame = _setup()
+    session.config = SessionConfig(identity_reader_audit_interval=20)
+    early = [session.step(frame(), i) for i in range(20)]
+    initial_reads = current["reads"]
+    assert initial_reads == 3
+    assert early[-1].overlay_allowed
+    later = [session.step(frame(), i) for i in range(20, 45)]
+    assert current["reads"] >= initial_reads + 3
+    assert later[-1].overlay_allowed and later[-1].version == early[-1].version
+    assert not any(result.matrix_to_search is not None for result in later)

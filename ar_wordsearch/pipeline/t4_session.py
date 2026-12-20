@@ -18,13 +18,14 @@ from ar_wordsearch.tracking.identity import IdentityGate, IdentityStatus
 from ar_wordsearch.tracking.models import GrayImage, Matrix, Points, PoseEstimate
 from ar_wordsearch.tracking.occlusion import OcclusionEstimate, estimate_occlusion, visible_cells
 from ar_wordsearch.tracking.optical_flow import OpticalFlowTracker
+from ar_wordsearch.tracking.photometry import cell_structure
 from ar_wordsearch.tracking.pose import project_points
 from ar_wordsearch.tracking.stability import StabilityGate, StabilityObservation
 
 from .content_lifecycle import ContentLifecycle, ContentVersion, LetterMatrix
 from .state import StateInput, TrackingState
 from .tracking_policy import TrackingPolicy, WorkRequest
-from .voting import TemporalVoter
+from .voting import TemporalVoter, VotingConfig
 
 GridShape = tuple[int, int]
 
@@ -46,6 +47,9 @@ class Reading:
     letters: np.ndarray
     confidence: np.ndarray
     visible: np.ndarray
+    # Optional immutable per-cell reader objects (e.g. top-three candidates).
+    # These are not re-ranked or modified by tracking.
+    evidence: np.ndarray | None = None
 
 
 Detector = Callable[[GrayImage], Detection | None]
@@ -67,6 +71,9 @@ class SessionResult:
     reading_ran: bool
     duration_ms: float
     clarity: ClarityObservation | None = None
+    # Only supplied when the current reader evidence agrees cell-for-cell
+    # with matrix_to_search. Never attach alternative candidates to a stale vote.
+    search_evidence: np.ndarray | None = None
 
 
 def _canonical_corners(shape: GridShape, cell_px: int) -> Points:
@@ -90,6 +97,33 @@ def _validate_detection(detection: Detection, tolerance_px: float) -> bool:
         return bool(np.max(error) <= tolerance_px)
     except (ValueError, TypeError, np.linalg.LinAlgError):
         return False
+
+
+def _align_refresh(candidate: Detection, previous: Detection, tracked: PoseEstimate) -> Detection:
+    """Keep the live G axes/raster when a detector chooses another corner anchor."""
+    shifts = [
+        k
+        for k in range(4)
+        if (candidate.shape[::-1] if k % 2 else candidate.shape) == previous.shape
+    ]
+    if not shifts:
+        return candidate
+    if tracked.valid and tracked.corners_f is not None:
+        shift = min(
+            shifts,
+            key=lambda k: float(
+                np.linalg.norm(np.roll(candidate.corners_f, -k, axis=0) - tracked.corners_f)
+            ),
+        )
+    elif 0 in shifts:
+        # Without a tracked pose only identity evidence may authorize old content.
+        shift = 0
+    else:
+        return candidate
+    corners = np.roll(candidate.corners_f, -shift, axis=0).astype(np.float32)
+    canonical = _canonical_corners(previous.shape, previous.cell_px)
+    matrix = cv2.getPerspectiveTransform(canonical, corners)
+    return Detection(matrix, corners, previous.shape, previous.cell_px)
 
 
 def _warp(frame: GrayImage, pose: PoseEstimate, geometry: Detection) -> GrayImage:
@@ -149,12 +183,18 @@ class TrackingSession:
         self._challenge: TemporalVoter | None = None
         self._identity_status = IdentityStatus.UNKNOWN
         self._last_frame = -1
+        self._supported_evidence: np.ndarray | None = None
+        self._last_identity_read: int | None = None
+        self._identity_read_pending = False
 
     def _lose(self) -> None:
         self.content.mark_lost()
         self.stability.reset()
         self.clarity.reset()
         self._identity_status = IdentityStatus.UNKNOWN
+        self.identity.interrupt()
+        self._supported_evidence = None
+        self._identity_read_pending = False
         if self._voter is not None:
             self._voter.reset()
         if self._challenge is not None:
@@ -167,17 +207,32 @@ class TrackingSession:
             candidate, self.config.detection_tolerance_px
         ):
             return PoseEstimate.failure("detector_no_valid_geometry")
+        previous = self._geometry
+        if previous is not None:
+            try:
+                candidate = _align_refresh(candidate, previous, tracked)
+            except cv2.error:
+                return PoseEstimate.failure("refresh_alignment_failed")
+            if not _validate_detection(candidate, self.config.detection_tolerance_px):
+                return PoseEstimate.failure("refresh_alignment_invalid")
         # A failed refresh must not destroy an otherwise good tracker.
         fresh = OpticalFlowTracker(self.tracker.config)
         pose = fresh.initialize(frame, candidate.h_g2f, candidate.corners_f)
         if not pose.valid:
             return pose
-        previous = self._geometry
         if previous is None or (
             previous.shape != candidate.shape or previous.cell_px != candidate.cell_px
         ):
             self._lose()
-            self._challenge = TemporalVoter(candidate.shape)
+            if previous is not None:
+                # A genuinely incompatible raster cannot be compared to the old
+                # reference. Retire its token and bootstrap from clean evidence.
+                self.content.reset()
+                self.identity.reset()
+                self._reference = None
+                self._matrix = None
+                self._voter = None
+            self._challenge = self._new_voter(candidate.shape)
         if tracked.valid and tracked.corners_f is not None:
             diagonal = float(np.linalg.norm(tracked.corners_f[2] - tracked.corners_f[0]))
             discrepancy = float(
@@ -202,9 +257,13 @@ class TrackingSession:
                 pose = refreshed
         return pose
 
+    def _new_voter(self, shape: GridShape) -> TemporalVoter:
+        return TemporalVoter(shape, VotingConfig(min_confidence=self.config.min_reader_confidence))
+
     def _read(
         self, grid: GrayImage, visible: np.ndarray, voter: TemporalVoter
     ) -> LetterMatrix | None:
+        self._supported_evidence = None
         reading = self.reader(grid)
         if any(
             value.shape != visible.shape
@@ -219,17 +278,29 @@ class TrackingSession:
             & (reading.confidence >= self.config.min_reader_confidence)
             & (reading.confidence <= 1)
         )
-        if not valid.all():
-            voter.reset()
-            return None
-        result = voter.update(reading.letters, reading.confidence, valid, stable=True)
+        # A low-confidence but valid cell is evidence, not proof of a letter.
+        # Let the bounded voter accumulate per-cell observations; sanitize
+        # rejected confidence values so nonfinite values cannot enter voting.
+        weights = np.where(valid, reading.confidence, 0.0)
+        result = voter.update(reading.letters, weights, valid, stable=True)
         if not result.supported or result.matrix is None:
             return None
-        agreement = float(np.mean(reading.letters == np.asarray(result.matrix)))
-        return result.matrix if agreement >= self.config.min_current_agreement else None
+        matching = valid & (reading.letters == np.asarray(result.matrix))
+        if float(matching.mean()) < self.config.min_current_agreement:
+            return None
+        if reading.evidence is not None:
+            if reading.evidence.shape != visible.shape:
+                raise ValueError("Reader candidate evidence shape mismatch")
+            # A token committed without corresponding candidate evidence
+            # would silently disable tolerant search for that puzzle.
+            if not matching.all():
+                return None
+            self._supported_evidence = reading.evidence.copy()
+            self._supported_evidence.setflags(write=False)
+        return result.matrix
 
     def _bootstrap(
-        self, grid: GrayImage, geometry: Detection, matrix: LetterMatrix
+        self, grid: GrayImage, geometry: Detection, matrix: LetterMatrix, frame_id: int
     ) -> ContentVersion | None:
         version = self.content.accept_matrix(
             matrix, puzzle_id=self.content.puzzle_id, stable=True, verified_clear_initial=True
@@ -238,9 +309,11 @@ class TrackingSession:
             self._reference = grid.copy()
             self.identity.set_reference(grid, geometry.shape)
             self._matrix = matrix
-            self._voter = TemporalVoter(geometry.shape)
-            self._challenge = TemporalVoter(geometry.shape)
+            self._voter = self._new_voter(geometry.shape)
+            self._challenge = self._new_voter(geometry.shape)
             self._identity_status = IdentityStatus.SAME
+            self._last_identity_read = frame_id
+            self._identity_read_pending = False
         return version
 
     def _assess_identity(
@@ -252,6 +325,7 @@ class TrackingSession:
         stable: bool,
         probe: bool,
         verified_clear: bool,
+        frame_id: int,
     ) -> tuple[bool, LetterMatrix | None]:
         """Challenge suspected content without contaminating the committed voter."""
         if self._reference is None or not stable:
@@ -259,10 +333,25 @@ class TrackingSession:
         if not probe and self._identity_status is IdentityStatus.SAME:
             return False, None
         shape = geometry.shape
+        # The visual probe runs at the normal schedule. When every cell still
+        # matches its clear reference, avoid an expensive repeated full read.
+        # A periodic audit always runs even for very similar puzzles.
+        if (
+            verified_clear
+            and self._identity_status is IdentityStatus.SAME
+            and not self._identity_read_pending
+            and self._last_identity_read is not None
+            and frame_id - self._last_identity_read < self.config.identity_reader_audit_interval
+            and self._reference.shape == grid.shape
+        ):
+            correlation, texture = cell_structure(self._reference, grid, shape)
+            if np.all((texture >= 8.0) & (correlation >= self.config.identity_skip_correlation)):
+                return False, None
         candidate = None
         if verified_clear:
+            self._identity_read_pending = True
             if self._challenge is None or self._challenge.shape != shape:
-                self._challenge = TemporalVoter(shape)
+                self._challenge = self._new_voter(shape)
             candidate = self._read(grid, np.ones(shape, bool), self._challenge)
         elif self._challenge is not None:
             self._challenge.reset()
@@ -286,6 +375,11 @@ class TrackingSession:
             self._identity_status = status
             return True, candidate
         if status is IdentityStatus.SAME and not mismatch:
+            if candidate is not None and candidate == self._matrix:
+                self._last_identity_read = frame_id
+                self._identity_read_pending = False
+                if self._challenge is not None:
+                    self._challenge.reset()
             if self._identity_status is IdentityStatus.SAME or candidate == self._matrix:
                 self.content.observe_identity(status)
                 self._identity_status = status
@@ -351,22 +445,28 @@ class TrackingSession:
             stable=quality.stable,
             probe=probe or detected,
             verified_clear=clear,
+            frame_id=frame_id,
         )
         search = None
         changed_identity = replacement is not None
         if replacement is not None and clear:
-            if self._bootstrap(grid, geometry, replacement) is not None:
+            if self._bootstrap(grid, geometry, replacement, frame_id) is not None:
                 search = replacement
                 mask = estimate_occlusion(grid, grid, geometry.shape)
         if self._reference is None and quality.stable and clear:
             if self._voter is None or self._voter.shape != geometry.shape:
-                self._voter = TemporalVoter(geometry.shape)
+                self._voter = self._new_voter(geometry.shape)
             candidate = self._read(grid, visible, self._voter)
             reading_ran = True
-            if candidate is not None and self._bootstrap(grid, geometry, candidate) is not None:
+            if (
+                candidate is not None
+                and self._bootstrap(grid, geometry, candidate, frame_id) is not None
+            ):
                 search = candidate
                 mask = estimate_occlusion(grid, grid, geometry.shape)
         if not quality.stable or not clear:
+            self.identity.interrupt()
+            self._identity_read_pending = False
             if self._reference is None and self._voter is not None:
                 self._voter.reset()
             if self._challenge is not None:
@@ -400,4 +500,5 @@ class TrackingSession:
             reading_ran,
             (perf_counter() - started) * 1000,
             clarity,
+            self._supported_evidence if search is not None else None,
         )
