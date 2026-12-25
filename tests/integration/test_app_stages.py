@@ -15,7 +15,7 @@ if not Path("scripts/t2/t2_pipeline.py").is_file():
 
 from ar_wordsearch import cli  # noqa: E402
 from ar_wordsearch.ar.canvas import cell_center  # noqa: E402
-from ar_wordsearch.pipeline import stages  # noqa: E402
+from ar_wordsearch.pipeline import fast_reader, stages  # noqa: E402
 from ar_wordsearch.recognition.orientation import Orientation  # noqa: E402
 from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader  # noqa: E402
 from ar_wordsearch.search.solver import load_words, solve  # noqa: E402
@@ -99,7 +99,9 @@ def test_blank_and_foreign_frames_never_get_an_overlay():
         assert step.metrics.overlay == "no solution" and step.metrics.state == "SEARCH"
 
 
-def test_fast_reader_gives_the_same_readings_as_t3():
+@pytest.mark.parametrize("one_thread", [True, False])
+def test_fast_reader_gives_the_same_readings_as_t3(one_thread, monkeypatch):
+    monkeypatch.setattr(fast_reader, "ONE_THREAD", one_thread)
     frame, _ = photograph(CASES[1])
     detector = stages.GridDetector()
     gray = detector.prepare(FramePacket(0, 0, frame))
