@@ -10,16 +10,17 @@ _WORK_WIDTH = 320
 def flatten_light(gray: np.ndarray) -> np.ndarray:
     """Divide a uint8 image by its estimated background, so that all paper gets one brightness.
 
-    The background is a morphological closing, which removes dark strokes, followed by a blur.
-    It is computed on a small copy, because light changes slowly across a page.
+    The background is a morphological closing, which removes dark strokes, followed by two box
+    blurs, which are close to a Gaussian blur and faster. It is computed on a small copy, because light changes slowly across a page.
     """
     height, width = gray.shape
     scale = min(1.0, _WORK_WIDTH / width)
     size = max(1, round(width * scale)), max(1, round(height * scale))
     small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
     closed = cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-    background = cv2.resize(cv2.GaussianBlur(closed, (0, 0), 6), (width, height))
-    return cv2.divide(gray, np.maximum(background, 1), scale=PAPER)
+    smooth = cv2.blur(cv2.blur(closed, (13, 13)), (13, 13))
+    background = cv2.max(cv2.resize(smooth, (width, height)), 1)
+    return cv2.divide(gray, background, scale=PAPER)
 
 
 def widened_frames(ink: np.ndarray, grow: float, min_area: float = 0.02) -> np.ndarray:
