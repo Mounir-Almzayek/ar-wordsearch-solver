@@ -12,7 +12,7 @@ import numpy as np
 
 from ar_wordsearch.ar.renderer import ArRenderer
 from ar_wordsearch.recognition.orientation import Orientation, rank_orientations
-from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader
+from ar_wordsearch.recognition.reader import Candidate, CellReading
 from ar_wordsearch.search.solver import solve
 from ar_wordsearch.tracking.config import SessionConfig, StabilityConfig
 from ar_wordsearch.tracking.identity import IdentityConfig
@@ -22,6 +22,7 @@ from ar_wordsearch.video.source import FramePacket
 
 from .background import BackgroundReader, DeliveryConfig
 from .controller import Controller
+from .fast_reader import FastReader
 from .page import (
     centered_cells,
     flatten_light,
@@ -35,6 +36,7 @@ from .t4_session import Detection, Reading, SessionResult, TrackingSession
 from .voting import VotingConfig
 
 CELL_PX = 48
+FIRST_READINGS = 5  # found 83% of the words on webcam photos, 3 readings found 77%
 READER_SCALE = 2  # enlarging cells for the reader removes most unstable letters
 DETECTION_WIDTH = 960
 # Cells below this confidence may use their other candidates. Measured on webcam photos: 0.4
@@ -157,7 +159,7 @@ class LetterReader:
 
     def __init__(self, words: Sequence[str]) -> None:
         self.words = tuple(dict.fromkeys(words))
-        self.reader = Reader()
+        self.reader = FastReader()
         self.memo = OrientationMemo()
 
     def _count_exact(self, readings: np.ndarray) -> int:
@@ -306,7 +308,7 @@ def build_controller(
     votes = VotingConfig().min_votes
     # The first complete vote is also the first of the confirmations for a replaced page.
     delivery = DeliveryConfig(
-        minimum=votes, repeats=votes + IdentityConfig().confirmation_frames - 1
+        minimum=max(votes, FIRST_READINGS), repeats=votes + IdentityConfig().confirmation_frames - 1
     )
     reader = BackgroundReader(letters.read, fusion, empty_reading, same_page, executor, delivery)
     session = TrackingSession(
