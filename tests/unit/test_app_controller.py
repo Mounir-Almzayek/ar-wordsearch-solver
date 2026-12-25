@@ -155,6 +155,33 @@ def test_candidates_are_searched_only_when_supplied():
         assert controller.renderer.solution.results[0].status == status
 
 
+def test_later_readings_replace_the_solution_only_when_it_gets_better():
+    worse = tuple(row.replace("CAT", "CXT") for row in LETTERS)
+    better = (*LETTERS[:-1], "XXXDOGXXXX")
+    offers = [None, worse, better, better]
+    controller, _ = make(FOUND, *[Result()] * 4, refine=lambda gray, result: offers.pop(0))
+    words = []
+    for i in range(5):
+        step = controller.step(packet(i))
+        assert step.metrics.overlay == "drawn"
+        words.append([r.word for r in controller.renderer.solution.results if r.hits])
+    assert words == [["CAT"], ["CAT"], ["CAT"], ["CAT", "DOG"], ["CAT", "DOG"]]
+    assert len(offers) == 1  # everything is exact, so no further reading is needed
+
+
+def test_doubted_or_replaced_pages_are_not_refined():
+    asked = []
+    controller, _ = make(
+        FOUND,
+        Result(version=2),
+        Result(overlay_allowed=False),
+        refine=lambda gray, result: asked.append(1),
+    )
+    for i in range(3):
+        controller.step(packet(i))
+    assert asked == []
+
+
 def test_reset_clears_every_part():
     calls = []
     controller, session = make(FOUND, Result(), on_reset=lambda: calls.append(1))
@@ -187,13 +214,13 @@ def test_debug_view_survives_a_lost_page():
 
 
 def test_advice_names_what_is_missing():
-    def waiting(stable=True, corners=True, clear=True):
+    def waiting(stable=True, corners=True, clear=True, size=40, state=State.READ):
         cells = np.full((8, 10), True)
         cells[0, 0] = clear
         return Result(
-            State.READ,
+            state,
             stability=SimpleNamespace(stable=stable),
-            clarity=SimpleNamespace(full_grid_visible=corners, plausible=cells),
+            clarity=SimpleNamespace(full_grid_visible=corners, plausible=cells, min_cell_px=size),
         )
 
     assert "black frame" in advice(Result(State.SEARCH))
@@ -201,7 +228,9 @@ def test_advice_names_what_is_missing():
     assert "still" in advice(waiting(stable=False))
     assert "unclear" in advice(waiting(clear=False))
     assert "Reading" in advice(waiting())
-    assert advice(Result(State.TRACK)) == ""
+    assert "closer" in advice(waiting(size=17))
+    assert "closer" in advice(waiting(size=17, state=State.TRACK))
+    assert advice(waiting(state=State.TRACK)) == advice(Result(State.TRACK)) == ""
 
 
 def test_large_images_shrink_to_720p_and_keep_their_shape():

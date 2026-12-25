@@ -22,20 +22,30 @@ from ar_wordsearch.video.source import FramePacket
 
 from .background import BackgroundReader, DeliveryConfig
 from .controller import Controller
+from .page import (
+    centered_cells,
+    flatten_light,
+    sharpen_letters,
+    turned_window,
+    widened_frames,
+)
 from .state import TrackingState
 from .t4_adapters import OrientationMemo, adapt_cell_readings, adapt_grid_geometry
-from .t4_session import Detection, Reading, TrackingSession
+from .t4_session import Detection, Reading, SessionResult, TrackingSession
 from .voting import VotingConfig
 
 CELL_PX = 48
 READER_SCALE = 2  # enlarging cells for the reader removes most unstable letters
 DETECTION_WIDTH = 960
-LOW_CONFIDENCE = 0.30  # T3 report value: cells below it may use their other candidates
+# Cells below this confidence may use their other candidates. Measured on webcam photos: 0.4
+# finds more words than the 0.3 of the T3 report, while 0.5 starts to invent absent words.
+LOW_CONFIDENCE = 0.40
 READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
 # The T4 default of 1.2 px per frame never accepts a page held by hand (measured: 1 to 9 px).
 # T4 still rejects unsharp frames, and at least three readings must agree.
 STABILITY = StabilityConfig(enter_motion_px=10.0, exit_motion_px=14.0)
 KEEP_MARGIN = 0.05  # mean score by which another letter must win to replace a chosen one
+MAX_UNREADABLE = 0.05  # share of cells that may stay unknown without blocking the puzzle
 TIE_MARGIN = 1.3  # confidence ratio; the right direction reached 1.7 on both examples
 _T2_FOLDER = Path(__file__).resolve().parents[2] / "scripts" / "t2"
 
@@ -52,20 +62,28 @@ def _load_t2() -> Callable:
 class GridDetector:
     """T1 preprocessing on every frame and T2 detection when tracking asks for it.
 
-    With "auto", a failed search is repeated with the other threshold method. Otsu fails when
-    a window behind the page is much brighter than the page. The adaptive method finds such
-    pages, but near a hand it can return wrong corners, so a tracked page only uses Otsu.
+    Every stage receives the image with normalized light, because T2 counts rows and columns
+    with a single threshold and loses the darker part of a page. The frame itself is searched
+    in the original image.
+
+    With "auto", a failed search continues with the next method on the next call. Otsu fails
+    when the page and the room differ in brightness. The adaptive method finds such pages, but
+    near a hand it can return wrong corners, so a tracked page only uses Otsu. The last method
+    enlarges the frame for puzzles whose outer letters almost touch it.
     """
 
     def __init__(
         self, threshold: str = "auto", searching: Callable[[], bool] = lambda: True
     ) -> None:
-        self._methods = ("otsu", "adaptive") if threshold == "auto" else (threshold,)
+        single = ((threshold, 0.0), (threshold, 0.03))
+        auto = (("otsu", 0.0), ("adaptive", 0.0), ("adaptive", 0.03))
+        self._methods = auto if threshold == "auto" else single
         self._method = 0
         self._searching = searching
-        self.settings = self._settings(self._methods[0])
+        self.settings = self._settings(self._methods[0][0])
         self._detect = _load_t2()
         self._data: Processed | None = None
+        self._gray: np.ndarray | None = None
 
     @staticmethod
     def _settings(threshold: str) -> Settings:
@@ -73,18 +91,23 @@ class GridDetector:
 
     def prepare(self, packet: FramePacket) -> np.ndarray:
         self._data = preprocess(packet, self.settings)
-        return self._data.gray_full
+        self._gray = flatten_light(self._data.gray_full)
+        return self._gray
 
     def detect(self, gray: np.ndarray) -> Detection | None:
         """Detect on the small image of the frame last given to prepare."""
         data = self._data
-        if data is None or data.gray_full is not gray:
+        if data is None or self._gray is not gray:
             raise ValueError("Expected the frame that was just prepared")
         # T1 thresholds the full image, while T2 needs a mask of the small one.
         searching = self._searching()
-        method = self._methods[self._method if searching else 0]
+        method, grow = self._methods[self._method if searching else 0]
         binary = ink_mask(data.gray_small, self._settings(method))
-        hit = self._detect(data.gray_small, binary, cell_size=CELL_PX)
+        if grow:
+            binary = widened_frames(binary, grow)
+        height, width = data.gray_small.shape
+        small = cv2.resize(gray, (width, height), interpolation=cv2.INTER_AREA)
+        hit = self._detect(small, binary, cell_size=CELL_PX)
         if hit is None or not all(8 <= n <= 16 for n in (hit.grid.rows, hit.grid.cols)):
             if searching:
                 self._method = (self._method + 1) % len(self._methods)
@@ -103,15 +126,6 @@ class Region:
     row: int
     col: int
     bounds_g: tuple[int, int, int, int]
-
-
-def regions(shape: tuple[int, int], cell_px: int) -> list[Region]:
-    p = cell_px
-    return [
-        Region(r, c, (c * p, r * p, (c + 1) * p, (r + 1) * p))
-        for r in range(shape[0])
-        for c in range(shape[1])
-    ]
 
 
 def grid_shape(grid: np.ndarray) -> tuple[int, int]:
@@ -155,21 +169,27 @@ class LetterReader:
         cell_px = CELL_PX * READER_SCALE
         size = shape[1] * cell_px, shape[0] * cell_px
         large = cv2.resize(grid, size, interpolation=cv2.INTER_CUBIC)
+        padded, windows = centered_cells(large, shape, cell_px)
+        padded = sharpen_letters(padded, cell_px)
         turns = self.memo.lookup(grid, shape)
         if turns is None:
             best = choose_direction(
-                rank_orientations(self.reader, large, regions(shape, cell_px), self._count_exact)
+                rank_orientations(
+                    self.reader, padded, self._cells(windows, shape), self._count_exact
+                )
             )
             if best is None:
                 return None
-            turns, readings = best.turns_ccw, best.readings
-            self.memo.remember(grid, shape, turns)
-        else:
-            upright = np.rot90(large, turns)
-            upright_shape = shape[::-1] if turns % 2 else shape
-            readings = self.reader.read(upright, regions(upright_shape, cell_px))
-        # Search covers all directions, so letters return to tracker axes and H stays unchanged.
-        return np.rot90(readings, -turns)
+            self.memo.remember(grid, shape, best.turns_ccw)
+            # Search covers all directions, so letters return to tracker axes.
+            return np.rot90(best.readings, -best.turns_ccw)
+        # The image is turned upright, while every window keeps its row and column in the tracker.
+        upright = [turned_window(window, padded.shape, turns) for window in windows]
+        return self.reader.read(np.rot90(padded, turns), self._cells(upright, shape))
+
+    @staticmethod
+    def _cells(windows: Sequence[tuple], shape: tuple[int, int]) -> list[Region]:
+        return [Region(i // shape[1], i % shape[1], w) for i, w in enumerate(windows)]
 
 
 class LetterFusion:
@@ -178,14 +198,20 @@ class LetterFusion:
     Similar letters such as O and Q flip between frames, and on a 16x16 page some cell
     almost always disagrees. Averaging the template scores decides such cells, and their
     low confidence tells the search that the letter is doubtful.
+
+    The tracking session accepts a page only when every cell has a letter. A few cells of a
+    real page can stay unreadable, for example in a fold. The session then gets the filler
+    letter for them, but the evidence for the search stays empty: the search never uses it.
     """
+
+    FILLER = "X"
 
     def __init__(self) -> None:
         self.reset()
 
     def reset(self) -> None:
         self._page: np.ndarray | None = None
-        self._letters: np.ndarray | None = None
+        self._cells: np.ndarray | None = None
 
     @staticmethod
     def _cell(readings: Sequence[CellReading], kept: str) -> CellReading:
@@ -209,14 +235,58 @@ class LetterFusion:
 
     def __call__(self, grid: np.ndarray, readings: Sequence[np.ndarray]) -> Reading:
         """Fuse matrices of cell readings in tracker axes. A new page forgets old choices."""
+        shape = readings[0].shape
         if self._page is None or not same_page(self._page, grid):
-            self._letters = np.full(readings[0].shape, "", "<U1")
-        fused = np.full(readings[0].shape, None, dtype=object)
-        for index in np.ndindex(fused.shape):
-            fused[index] = self._cell([r[index] for r in readings], str(self._letters[index]))
+            self._cells = np.full(shape, CellReading(), dtype=object)
+        fused = np.full(shape, None, dtype=object)
+        for index in np.ndindex(shape):
+            known = self._cells[index]
+            cell = self._cell([r[index] for r in readings], known.char or "")
+            fused[index] = cell if cell.valid else known  # keep what was readable before
+        self._page, self._cells = grid.copy(), fused
         result = adapt_cell_readings(fused)
-        self._page, self._letters = grid.copy(), result.letters
+        unknown = result.letters == ""
+        if 0 < unknown.mean() <= MAX_UNREADABLE:
+            letters = np.where(unknown, self.FILLER, result.letters)
+            confidence = np.where(unknown, READER_FLOOR, result.confidence)
+            result = Reading(letters, confidence, np.ones(shape, bool), result.evidence)
         return result
+
+
+class Refinement:
+    """Keeps reading a solved page until the memory of the reader is full.
+
+    The first solution uses few readings, so that it appears early. Later ones average more
+    frames, which finds words that share a doubtful letter.
+    """
+
+    def __init__(self, reader: BackgroundReader, readings: int) -> None:
+        self._reader = reader
+        self._readings = readings
+        self.reset()
+
+    def reset(self) -> None:
+        self._token: object = None
+        self._seen = 0
+        self._left = 0
+
+    def __call__(self, gray: np.ndarray, result: SessionResult) -> np.ndarray | None:
+        """Return new fused cell readings, or None when there is nothing better yet."""
+        if result.version != self._token:
+            self._token = result.version
+            self._seen = self._reader.fusions
+            self._left = self._readings
+        clear = result.mask is not None and result.mask.coverage <= MAX_UNREADABLE
+        if not self._left or not clear or not result.stability.stable:
+            return None
+        height, width = result.mask.mask_g.shape
+        grid = cv2.warpPerspective(gray, np.linalg.inv(result.pose.h_g2f), (width, height))
+        self._reader.feed(grid)
+        if self._reader.fusions == self._seen:
+            return None
+        self._seen = self._reader.fusions
+        self._left -= 1
+        return self._reader.fused.evidence
 
 
 def empty_reading(grid: np.ndarray) -> Reading:
@@ -246,8 +316,11 @@ def build_controller(
         session=SessionConfig(min_reader_confidence=READER_FLOOR, min_current_agreement=1.0),
     )
 
+    refinement = Refinement(reader, delivery.window - delivery.minimum)
+
     def forget() -> None:
         reader.reset()
+        refinement.reset()
         fusion.reset()
         executor.submit(letters.memo.reset)  # the memo belongs to the worker
 
@@ -258,5 +331,6 @@ def build_controller(
         ArRenderer(mirror=mirror),
         cell_px=CELL_PX,
         low_confidence=LOW_CONFIDENCE,
+        refine=refinement,
         on_reset=forget,
     )

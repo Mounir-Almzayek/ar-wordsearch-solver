@@ -69,6 +69,18 @@ def test_result_needs_several_readings_and_is_then_repeated():
     assert s.read_once() == (*fused, (1, 4))
 
 
+def test_feeding_keeps_reading_without_using_up_the_delivery():
+    s = Setup(minimum=1, repeats=2)
+    page = np.full((8, 8), 1, np.uint8)
+    s.reader.feed(page)
+    assert s.reader.fused is None and s.reader.fusions == 0
+    s.executor.finish()
+    s.reader.feed(page)
+    s.reader.feed(page)
+    assert s.reader.fused == ((1, 1),) and s.reader.fusions == 1
+    assert [s.call(), s.call(), s.call()] == [((1, 1),), ((1, 1),), None]
+
+
 def test_memory_is_limited_to_the_window():
     s = Setup(minimum=2, window=3, repeats=1)
     s.call()

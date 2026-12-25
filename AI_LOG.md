@@ -48,4 +48,6 @@
 
 | 2026-12-25 | Member 5 | #5 laptop camera does not find the grid | Claude Code read the measurement files of the laptop runs, simulated room lighting and a page held by hand, and changed the threshold, camera format, motion limit and on-screen hints. | Rejected low resolution as the only cause, because detection still worked at 640×480 in simulation. Accepted switching thresholds only while searching. | 139 tests on this branch and 13 integration tests with the T2–T4 branches. Scripted scene repeated without losing a page or word. The fix has not been confirmed on the laptop yet. |
 
+| 2026-12-25 | Member 5 | #5 printed pages on a laptop webcam | Claude Code analyzed eight snapshots that the student took, found why real pages were rejected, and wrote ar_wordsearch/pipeline/page.py with tests. | Accepted background normalization, a frame enlarged by 3%, centered cells, sharpening and a confidence limit of 0.4. Rejected CLAHE, fixed thresholds and stronger sharpening after comparing them on the photos and both examples. | All eight photos are solved with simulated hand movement. 150 tests on this branch and 14 integration tests. Settings were tuned on the same photos. Photos are not in the repository. Live confirmation by the student pending. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.
