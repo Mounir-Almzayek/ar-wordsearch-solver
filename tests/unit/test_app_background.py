@@ -151,6 +151,20 @@ def test_worker_gets_its_own_copy_of_the_grid():
     assert s.read_once() == ((1, 1),)
 
 
+def test_newest_reading_belongs_to_the_present_track():
+    s = Setup(minimum=3)
+    s.call()
+    s.read_once()
+    assert (s.reader.newest, s.reader.readings) == ((1, 1), 1)
+    s.track = 2
+    s.call()
+    assert (s.reader.newest, s.reader.readings) == (None, 0)
+    s.read_once()  # had started before the loss
+    assert s.reader.newest is None
+    s.read_once()
+    assert (s.reader.newest, s.reader.readings) == ((1, 3), 1)
+
+
 @pytest.mark.parametrize(
     "values", [{"minimum": 0}, {"window": 2}, {"repeats": 0}, {"max_age_s": 0}]
 )

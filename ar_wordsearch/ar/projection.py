@@ -3,6 +3,7 @@
 Homographies are G→F and use raster coordinates: integer values are pixel centers.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import pi
 
@@ -128,10 +129,12 @@ def composite(
     overlay: Overlay,
     h_g2f: np.ndarray,
     occluded: np.ndarray | None = None,
+    curve: Callable[[np.ndarray, tuple[int, int]], np.ndarray] | None = None,
 ) -> np.ndarray:
     """Return a copy of the BGR frame with the layer drawn, except on occluded pixels.
 
-    occluded is bool [R*p, C*p] in G. Only the region around the grid is processed.
+    occluded is bool [R*p, C*p] in G. curve bends the projected layer with the paper.
+    Only the region around the grid is processed.
     """
     if frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("Expected uint8 BGR frame")
@@ -147,10 +150,16 @@ def composite(
     limit = frame.shape[1], frame.shape[0]
     x0, y0 = (int(v) for v in np.clip(np.floor(corners.min(axis=0)) - 1, 0, limit))
     x1, y1 = (int(v) for v in np.clip(np.ceil(corners.max(axis=0)) + 2, 0, limit))
+    if curve is not None:  # bent strokes can leave the box of the flat page
+        room = max(x1 - x0, y1 - y0) // 6
+        x0, y0 = max(0, x0 - room), max(0, y0 - room)
+        x1, y1 = min(limit[0], x1 + room), min(limit[1], y1 + room)
     if x1 <= x0 or y1 <= y0:
         return output
     shift = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], np.float64)
     warped = cv2.warpPerspective(layer, shift @ h_g2f, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
+    if curve is not None:
+        warped = curve(warped, (x0, y0))
     # Integer arithmetic is about ten times faster than float at 720p.
     clear = cv2.bitwise_not(cv2.extractChannel(warped, 3))
     region = output[y0:y1, x0:x1]
