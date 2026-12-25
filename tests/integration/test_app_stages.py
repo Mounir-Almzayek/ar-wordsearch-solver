@@ -183,51 +183,92 @@ def cell(*pairs, confidence=0.05):
     return CellReading(tuple(Candidate(c, s) for c, s in pairs), confidence)
 
 
-def fuse(fusion, page, *cells):
+def fuse(fusion, *cells, others="A"):
+    """Fuse 8x8 readings that differ in one cell, and return that cell."""
     matrices = []
     for value in cells:
         matrix = np.full((8, 8), None, object)
-        matrix[:] = cell(("A", 0.9), ("B", 0.4), ("C", 0.3), confidence=0.9)
+        matrix[:] = cell((others, 0.9), ("J", 0.4), ("K", 0.3), confidence=0.9)
         matrix[2, 3] = value
         matrices.append(matrix)
-    result = fusion(page, matrices)
+    result = fusion(matrices)
     return result.letters[2, 3], result.confidence[2, 3], result.evidence[2, 3]
-
-
-def make_page(seed):
-    p = stages.CELL_PX
-    return np.random.default_rng(seed).integers(0, 256, (8 * p, 8 * p), np.uint8)
 
 
 def test_fusion_settles_letters_that_flip_between_frames():
     o, q = cell(("O", 0.64), ("Q", 0.58), ("D", 0.5)), cell(("Q", 0.62), ("O", 0.58), ("G", 0.5))
-    fusion, page = stages.LetterFusion(), make_page(1)
-    letter, confidence, evidence = fuse(fusion, page, o, q, o)
+    fusion = stages.LetterFusion()
+    letter, confidence, evidence = fuse(fusion, o, q, o)
     assert letter == "O" and confidence < stages.LOW_CONFIDENCE
     assert [c.char for c in evidence.candidates][:2] == ["O", "Q"]
     # Now Q leads by a little. The page did not change, so the letter must not either.
-    assert fuse(fusion, page, q, q, o)[0] == "O"
-    assert fuse(fusion, make_page(2), q, q, o)[0] == "Q"
+    assert fuse(fusion, q, q, o)[0] == "O"
+    assert fuse(fusion, q, q, o, others="B")[0] == "Q"  # another page
 
 
 def test_fusion_accepts_a_really_different_letter():
-    fusion, page = stages.LetterFusion(), make_page(1)
+    fusion = stages.LetterFusion()
     a, z = cell(("A", 0.9), ("R", 0.4)), cell(("Z", 0.9), ("A", 0.3))
-    assert fuse(fusion, page, a, a, a)[0] == "A"
-    assert fuse(fusion, page, z, z, z)[0] == "Z"
+    assert fuse(fusion, a, a, a)[0] == "A"
+    assert fuse(fusion, z, z, z)[0] == "Z"
     # A cell that was readable before keeps its letter while something hides it.
-    assert fuse(fusion, page, CellReading(), CellReading(), a)[0] == "Z"
+    assert fuse(fusion, CellReading(), CellReading(), a)[0] == "Z"
 
 
 def test_unreadable_cell_does_not_block_the_page_and_is_never_searched():
-    fusion, page = stages.LetterFusion(), make_page(1)
-    letter, confidence, evidence = fuse(fusion, page, *[CellReading()] * 3)
+    fusion = stages.LetterFusion()
+    letter, confidence, evidence = fuse(fusion, *[CellReading()] * 3)
     assert letter == fusion.FILLER and confidence == stages.READER_FLOOR
     assert not evidence.valid and evidence.char is None
     matrix = np.full((8, 8), None, object)
-    matrix[:] = cell(("A", 0.9), confidence=0.9)
+    matrix[:] = cell(("B", 0.9), confidence=0.9)
     matrix[:4] = CellReading()  # half of the page is too much
-    assert (fusion(make_page(3), [matrix] * 3).letters[:4] == "").all()
+    assert (fusion([matrix] * 3).letters[:4] == "").all()
+
+
+def bent(frame, corners, cells):
+    """Bend the sheet: the middle columns move down by up to this many cells."""
+    size = float(np.linalg.norm(corners[1] - corners[0]))
+    y, x = np.mgrid[: frame.shape[0], : frame.shape[1]].astype(np.float32)
+    across = np.clip((x - corners[0, 0]) / size, 0, 1)
+    down = np.clip((y - corners[0, 1]) / size, 0, 1)
+    shift = 0.1 * size * cells * np.sin(np.pi * across) * (1.1 - 0.6 * down)
+    return cv2.remap(
+        frame, x, (y - shift).astype(np.float32), cv2.INTER_LINEAR, None, cv2.BORDER_REPLICATE
+    )
+
+
+def test_solution_stays_while_the_sheet_bends():
+    frame, corners = photograph(CASES[0])
+    controller = stages.build_controller(WORDS, Inline())
+    shown = []
+    for i in range(110):
+        bend = 0.0 if i < 20 else 0.4 * np.sin((i - 20) / 25)
+        step = controller.step(FramePacket(i, i / 30, bent(frame, corners, bend)))
+        shown.append(step.metrics.overlay == "drawn")
+    assert np.mean(shown[20:]) > 0.9 and controller.session.track <= 3
+
+
+def test_replaced_page_of_the_same_size_never_shows_the_old_words():
+    first = {**CASES[0]}
+    frame, corners = photograph(first)
+    n = len(first["labels"])
+    p = int(np.linalg.norm(corners[1] - corners[0]) / n)
+    x0, y0 = corners[0].round().astype(int)
+    other = frame.copy()
+    other[y0 + 4 : y0 + n * p - 4, x0 + 4 : x0 + n * p - 4] = 250
+    for r in range(n):
+        for c in range(n):
+            place = x0 + c * p + p // 4, y0 + r * p + 3 * p // 4
+            letter = "BDFHJ"[(3 * r + 7 * c) % 5]
+            cv2.putText(other, letter, place, cv2.FONT_HERSHEY_DUPLEX, p / 45, (15, 15, 15), 2)
+    controller = stages.build_controller(WORDS, Inline())
+    for i in range(100):
+        step = controller.step(FramePacket(i, i / 30, frame if i < 30 else other))
+        if i == 29:
+            assert step.metrics.overlay == "drawn"
+        if i >= 30 and step.metrics.overlay == "drawn":
+            assert not any(r.hits for r in controller.renderer.solution.results)
 
 
 def test_reset_works_while_a_reading_is_running():
