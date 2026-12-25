@@ -17,7 +17,7 @@ from ar_wordsearch import cli  # noqa: E402
 from ar_wordsearch.ar.canvas import cell_center  # noqa: E402
 from ar_wordsearch.pipeline import stages  # noqa: E402
 from ar_wordsearch.recognition.orientation import Orientation  # noqa: E402
-from ar_wordsearch.recognition.reader import Candidate, CellReading  # noqa: E402
+from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader  # noqa: E402
 from ar_wordsearch.search.solver import load_words, solve  # noqa: E402
 from ar_wordsearch.video.source import FramePacket  # noqa: E402
 
@@ -97,6 +97,28 @@ def test_blank_and_foreign_frames_never_get_an_overlay():
     for i, frame in enumerate([np.zeros_like(noise)] * 4 + [noise] * 4 + [text] * 4):
         step = controller.step(FramePacket(i, i / 30, frame))
         assert step.metrics.overlay == "no solution" and step.metrics.state == "SEARCH"
+
+
+def test_fast_reader_gives_the_same_readings_as_t3():
+    frame, _ = photograph(CASES[1])
+    detector = stages.GridDetector()
+    gray = detector.prepare(FramePacket(0, 0, frame))
+    found = detector.detect(gray)
+    size = found.shape[1] * stages.CELL_PX, found.shape[0] * stages.CELL_PX
+    grid = cv2.warpPerspective(gray, np.linalg.inv(found.h_g2f), size)
+    letters = stages.LetterReader(WORDS)
+    grid = cv2.resize(grid, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    # A wrong direction has many unclear letters, which use the shifted comparison.
+    for image in (grid, np.rot90(grid)):
+        page, windows = stages.centered_cells(image, found.shape, 2 * stages.CELL_PX)
+        cells = letters._cells(windows, found.shape)
+        fast, slow = letters.reader.read(page, cells), Reader().read(page, cells)
+        for a, b in zip(fast.flat, slow.flat):
+            assert [c.char for c in a.candidates] == [c.char for c in b.candidates]
+            assert np.allclose(
+                [c.score for c in a.candidates], [c.score for c in b.candidates], atol=1e-4
+            )
+            assert abs(a.confidence - b.confidence) < 1e-2
 
 
 def test_detector_requires_the_prepared_frame():
