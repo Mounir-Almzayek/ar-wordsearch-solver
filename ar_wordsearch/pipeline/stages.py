@@ -29,7 +29,7 @@ from .page import (
     turned_window,
     widened_frames,
 )
-from .state import TrackingState
+from .sheet import BentSheet, SheetFollower
 from .steady_session import SteadySession
 from .t4_adapters import adapt_cell_readings, adapt_grid_geometry
 from .t4_session import Detection, Reading, SessionResult
@@ -37,6 +37,7 @@ from .voting import VotingConfig
 
 CELL_PX = 48
 FIRST_READINGS = 5  # found 83% of the words on webcam photos, 3 readings found 77%
+MIN_BEND_PX = 2.0  # flatter sheets are used as they are
 READER_SCALE = 2  # enlarging cells for the reader removes most unstable letters
 DETECTION_WIDTH = 960
 # Cells below this confidence may use their other candidates. Measured on webcam photos: 0.4
@@ -48,6 +49,9 @@ READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
 # T4 still rejects unsharp frames, and at least five readings are averaged.
 STABILITY = StabilityConfig(enter_motion_px=16.0, exit_motion_px=24.0)
 SAME_LETTERS = 0.7  # share of equal letters; different puzzles share about one in 26
+SAME_PAGE = 0.75  # share of the known letters that a partly hidden page must repeat
+MAX_OTHER = 0.04  # share of cells that may clearly show another letter
+SAME_READINGS = 2  # in a row
 KEEP_MARGIN = 0.05  # mean score by which another letter must win to replace a chosen one
 MAX_UNREADABLE = 0.05  # share of cells that may stay unknown without blocking the puzzle
 TIE_MARGIN = 1.3  # confidence ratio; the right direction reached 1.7 on both examples
@@ -66,9 +70,9 @@ def _load_t2() -> Callable:
 class GridDetector:
     """Prepares every frame, and runs T2 on a T1 ink mask when tracking asks for it.
 
-    Every stage receives the image with normalized light, because T2 counts rows and columns
-    with a single threshold and loses the darker part of a page. The frame itself is searched
-    in the original image.
+    A bent sheet is flattened first and the light is normalized. Without the first step T2
+    finds no straight frame and the letters leave their cells. Without the second it loses
+    the darker part of a page, because it counts rows and columns with a single threshold.
 
     With "auto", a failed search continues with the next method on the next call. Otsu fails
     when the page and the room differ in brightness. The adaptive method finds such pages, but
@@ -77,43 +81,72 @@ class GridDetector:
     """
 
     def __init__(
-        self, threshold: str = "auto", searching: Callable[[], bool] = lambda: True
+        self, threshold: str = "auto", pose: Callable[[], np.ndarray | None] = lambda: None
     ) -> None:
         single = ((threshold, 0.0), (threshold, 0.03))
-        auto = (("otsu", 0.0), ("adaptive", 0.0), ("adaptive", 0.03))
+        auto = (("adaptive", 0.03), ("otsu", 0.0), ("adaptive", 0.0))
         self._methods = auto if threshold == "auto" else single
         self._method = 0
-        self._searching = searching
+        self._pose = pose  # of the previous frame, or None while searching
         self._detect = _load_t2()
+        self.reset()
+
+    def reset(self) -> None:
+        self._follower = SheetFollower()
+        self._frames = 0
         self._raw: np.ndarray | None = None
         self._gray: np.ndarray | None = None
+        self.bend_px: float | None = None  # None if no printed frame was seen
+        self.sheet: BentSheet | None = None  # bend that was removed from the present frame
+
+    @staticmethod
+    def _small(image: np.ndarray) -> np.ndarray:
+        height, width = image.shape
+        scale = min(1.0, DETECTION_WIDTH / width)
+        size = round(width * scale), max(1, round(height * scale))
+        return image if scale == 1 else cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
     def prepare(self, packet: FramePacket) -> np.ndarray:
-        """Grayscale image with normalized light. Smaller images are made only for detection."""
-        self._raw = cv2.cvtColor(packet.bgr, cv2.COLOR_BGR2GRAY)
+        """Grayscale image of the flattened sheet with normalized light."""
+        raw = cv2.cvtColor(packet.bgr, cv2.COLOR_BGR2GRAY)
+        pose = self._pose()
+        self._frames += 1
+        if pose is not None and self._frames % 2:
+            sheet = self._follower.moved(pose)  # the bend changes slowly
+        else:
+            small = self._small(raw)
+            ink = ink_mask(small, Settings(threshold="adaptive"))
+            sheet = self._follower.update(ink, small.shape[1] / raw.shape[1], pose)
+        self.bend_px = None if sheet is None else sheet.depth_px
+        self.sheet = sheet if sheet is not None and self.bend_px >= MIN_BEND_PX else None
+        self._raw = raw if self.sheet is None else self.sheet.flatten(raw)
         self._gray = flatten_light(self._raw)
         return self._gray
+
+    def finish(self, h_g2f: np.ndarray | None) -> None:
+        """Take the pose that tracking found for the prepared frame."""
+        self._follower.locate(h_g2f)
 
     def detect(self, gray: np.ndarray) -> Detection | None:
         """Detect on a small copy of the frame last given to prepare."""
         if self._raw is None or self._gray is not gray:
             raise ValueError("Expected the frame that was just prepared")
-        searching = self._searching()
-        method, grow = self._methods[self._method if searching else 0]
-        height, width = gray.shape
-        scale = min(1.0, DETECTION_WIDTH / width)
-        size = round(width * scale), max(1, round(height * scale))
-        raw, small = (
-            image if scale == 1 else cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-            for image in (self._raw, gray)
-        )
-        binary = ink_mask(raw, Settings(threshold=method))
+        searching = self._pose() is None
+        method, grow = self._methods[self._method] if searching else ("otsu", 0.0)
+        small = self._small(gray)
+        binary = ink_mask(self._small(self._raw), Settings(threshold=method))
+        if searching and self._follower.sheet is not None:
+            # Complete a printed frame that is partly hidden by a finger.
+            corners = self._follower.sheet.corners * (small.shape[1] / gray.shape[1])
+            cv2.polylines(binary, [np.rint(corners).astype(np.int32)], True, 255, 2)
         if grow:
             binary = widened_frames(binary, grow)
         hit = self._detect(small, binary, cell_size=CELL_PX)
         if hit is None or not all(8 <= n <= 16 for n in (hit.grid.rows, hit.grid.cols)):
             if searching:
                 self._method = (self._method + 1) % len(self._methods)
+                if self._method == 0:
+                    self._follower.next_choice()
             return None
         grid = hit.grid
         shape = grid.rows, grid.cols
@@ -299,6 +332,51 @@ class Refinement:
         return self._reader.fused.evidence
 
 
+class PageCheck:
+    """Recognizes a known page of which a part is hidden, for example under the thumbs.
+
+    Several readings in a row must repeat most of the letters. A hidden cell is rarely read as
+    another clear letter, so more than a few of those mean that this is another page. Pages
+    under two thumbs repeated at least 89% of their letters, other puzzles at most 6%.
+    """
+
+    def __init__(self, reader: BackgroundReader) -> None:
+        self._reader = reader
+        self.reset()
+
+    def reset(self) -> None:
+        self._seen = 0
+        self._agreed = 0
+
+    def __call__(self, grid: np.ndarray, matrix: Sequence[Sequence[str]]) -> np.ndarray | None:
+        """Feed a rectified grid. Return the uncovered cells, or None if the page is unknown.
+
+        A cell counts as uncovered if it and its neighbors show the known letters.
+        """
+        self._reader.feed(grid)
+        cells, count = self._reader.newest, self._reader.readings
+        if count < self._seen:  # a new track
+            self.reset()
+        if cells is None or count == self._seen:
+            return None
+        self._seen = count
+        known = np.array(matrix)
+        self._agreed = self._agreed + 1 if self._agrees(cells, known) else 0
+        if self._agreed < SAME_READINGS:
+            return None
+        same = (letters_of(cells) == known).astype(np.uint8)
+        return cv2.erode(same, np.ones((3, 3), np.uint8)).astype(bool)
+
+    @staticmethod
+    def _agrees(cells: np.ndarray, known: np.ndarray) -> bool:
+        if cells.shape != known.shape:
+            return False
+        letters = letters_of(cells)
+        sure = np.array([[cell.confidence >= LOW_CONFIDENCE for cell in row] for row in cells])
+        other = sure & (letters != "") & (letters != known)
+        return bool((letters == known).mean() >= SAME_PAGE and other.mean() <= MAX_OTHER)
+
+
 def empty_reading(grid: np.ndarray) -> Reading:
     shape = grid_shape(grid)
     return Reading(np.full(shape, "", "<U1"), np.zeros(shape), np.zeros(shape, bool))
@@ -308,9 +386,7 @@ def build_controller(
     words: Sequence[str], executor: Executor, *, threshold: str = "auto", mirror: bool = False
 ) -> Controller:
     """Connect all stages. The executor should have one worker."""
-    detector = GridDetector(
-        threshold, lambda: session.policy.state in (TrackingState.SEARCH, TrackingState.LOST)
-    )
+    detector = GridDetector(threshold, lambda: session.last_matrix if session else None)
     letters = LetterReader(words)
     fusion = LetterFusion()
     session: SteadySession | None = None
@@ -328,9 +404,11 @@ def build_controller(
         delivery,
         track=lambda: session.track if session else 0,
     )
+    check = PageCheck(reader)
     session = SteadySession(
         detector.detect,
         reader,
+        same_page=check,
         stability=STABILITY,
         session=SessionConfig(min_reader_confidence=READER_FLOOR, min_current_agreement=1.0),
     )
@@ -340,7 +418,9 @@ def build_controller(
     def forget() -> None:
         reader.reset()
         refinement.reset()
+        check.reset()
         fusion.reset()
+        detector.reset()
         executor.submit(letters.reset)  # the direction belongs to the worker
 
     return Controller(
@@ -351,5 +431,8 @@ def build_controller(
         cell_px=CELL_PX,
         low_confidence=LOW_CONFIDENCE,
         refine=refinement,
+        finish=detector.finish,
+        sheet=lambda: detector.sheet,
+        bend=lambda: detector.bend_px,
         on_reset=forget,
     )

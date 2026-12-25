@@ -1,5 +1,6 @@
 """Tracking session for paper that is moved and bent by hand. Extends T4 without editing it."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import cv2
@@ -11,7 +12,16 @@ from ar_wordsearch.tracking.optical_flow import OpticalFlowTracker
 from ar_wordsearch.tracking.photometry import cell_structure
 from ar_wordsearch.tracking.pose import project_points, valid_quad
 
-from .t4_session import GridShape, SessionResult, TrackingSession, _canonical_corners, _warp
+from .content_lifecycle import LetterMatrix
+from .t4_session import (
+    Detector,
+    GridShape,
+    Reader,
+    SessionResult,
+    TrackingSession,
+    _canonical_corners,
+    _warp,
+)
 from .tracking_policy import WorkRequest
 
 MIN_POINTS = 20
@@ -23,7 +33,7 @@ FOLLOW_EVERY = 3  # frames between two updates of the reference
 
 
 class SteadySession(TrackingSession):
-    """Four additions to the T4 session.
+    """Five additions to the T4 session.
 
     Drift: optical flow slides away while the page turns. Every pose is therefore corrected
     against the reference image.
@@ -37,7 +47,22 @@ class SteadySession(TrackingSession):
 
     Doubt: T4 ends a doubt only when the page looks like its reference again. If the letters
     were read again and are all the same, the present look becomes the reference instead.
+
+    Fingers: after a loss T4 confirms a page only when every cell can be read, which never
+    happens while thumbs hold it. same_page(grid, letters) may confirm it earlier and returns
+    the uncovered cells. Only those become part of the reference.
     """
+
+    def __init__(
+        self,
+        detector: Detector,
+        reader: Reader,
+        *,
+        same_page: Callable[[GrayImage, LetterMatrix], np.ndarray | None] = lambda grid, m: None,
+        **options,
+    ) -> None:
+        self._same_page = same_page
+        super().__init__(detector, reader, **options)
 
     def reset(self) -> None:
         super().reset()
@@ -50,6 +75,12 @@ class SteadySession(TrackingSession):
         self._letters = None
         self.continued = 0
         self.renewed = 0
+        self.recognized = 0
+
+    @property
+    def last_matrix(self) -> np.ndarray | None:
+        """Pose of the previous frame, or None when the page is not tracked."""
+        return None if self._last_pose is None else self._last_pose.h_g2f
 
     def step(self, frame: GrayImage, frame_id: int, **options) -> SessionResult:
         self._grid = None
@@ -150,10 +181,13 @@ class SteadySession(TrackingSession):
         if reference is None or grid is None or reference.shape != grid.shape:
             return
         correlation, _ = cell_structure(reference, grid, geometry.shape)
-        same = correlation >= UNCHANGED
-        p = geometry.cell_px
-        updated = np.where(same.repeat(p, axis=0).repeat(p, axis=1), grid, reference)
-        self._set_reference(updated, geometry.shape)
+        self._update_reference(grid, correlation >= UNCHANGED)
+
+    def _update_reference(self, grid: GrayImage, cells: np.ndarray) -> None:
+        """Copy the chosen cells of the present grid into the reference."""
+        p = self._geometry.cell_px
+        chosen = cells.repeat(p, axis=0).repeat(p, axis=1)
+        self._set_reference(np.where(chosen, grid, self._reference), self._geometry.shape)
 
     def _set_reference(self, image: GrayImage, shape: GridShape) -> None:
         self._reference = image
@@ -176,4 +210,21 @@ class SteadySession(TrackingSession):
             if self._challenge is not None:
                 self._challenge.reset()
             self.renewed += 1
+        elif self._identity_status is not IdentityStatus.SAME:
+            uncovered = self._recognized(grid, options)
+            if uncovered is None:
+                return result
+            self._update_reference(grid, uncovered)
+            self.content.observe_identity(IdentityStatus.SAME)
+            self._identity_status = IdentityStatus.SAME
+            self.recognized += 1
         return result
+
+    def _recognized(self, grid: GrayImage, options: dict) -> np.ndarray | None:
+        """Check a page that T4 cannot confirm. Clear pages are left to the strict T4 rule."""
+        reference, matrix = self._reference, self._matrix
+        if reference is None or matrix is None or reference.shape != grid.shape:
+            return None
+        if options["verified_clear"] or not options["stable"]:
+            return None
+        return self._same_page(grid, matrix)

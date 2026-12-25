@@ -80,6 +80,8 @@ class BackgroundReader(Generic[Raw, Reading]):
         self._recent: deque[_Item] = deque(maxlen=self._config.window)
         self.fused: Reading | None = None  # latest result, also after its delivery
         self.fusions = 0
+        self.newest: Raw | None = None  # latest single reading of the present track
+        self.readings = 0  # of the present track
         self._current = self._track()
         self._left = 0  # calls that still get the fused result
 
@@ -92,6 +94,8 @@ class BackgroundReader(Generic[Raw, Reading]):
         self.completed += 1
         if reading is None or self._job_track != self._current:
             return False
+        self.newest = reading
+        self.readings += 1
         oldest = self._clock() - self._config.max_age_s
         kept = [
             item
@@ -106,6 +110,7 @@ class BackgroundReader(Generic[Raw, Reading]):
         if self._track() != self._current:
             self._current = self._track()
             self._left = 0
+            self.newest, self.readings = None, 0
         fresh = self._collect()
         if self._job is None:
             self._job_track, self._job_time = self._current, self._clock()

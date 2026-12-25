@@ -96,7 +96,7 @@ def photograph(shot: Shot, t: float, noise: float, rng) -> tuple:
     return frame, truth, hand > 0
 
 
-def word_errors(controller, h_shown: np.ndarray, page: Page, truth: np.ndarray) -> list[float]:
+def word_errors(controller, step, page: Page, truth: np.ndarray) -> list[float]:
     """Largest distance of each drawn word from its true letters in the frame, in pixels."""
     solution = controller.renderer.solution
     expected = {r.word: r.hits for r in solve(page.letters, controller.words)}
@@ -109,7 +109,8 @@ def word_errors(controller, h_shown: np.ndarray, page: Page, truth: np.ndarray) 
     for result in solution.results:
         targets = [points(hit.path, truth, P) for hit in expected[result.word]]
         for hit in result.hits:
-            drawn = points(hit.path, h_shown, solution.cell_px)
+            drawn = points(hit.path, step.h_g2f, solution.cell_px)
+            drawn = drawn if step.sheet is None else step.sheet.bend(drawn)
             errors.append(
                 min(
                     (
@@ -174,7 +175,7 @@ def main() -> None:
                     if truth is None:
                         wrong_page += 1
                     else:
-                        errors.append(word_errors(controller, step.h_g2f, shot.page, truth))
+                        errors.append(word_errors(controller, step, shot.page, truth))
                     if hand.any():
                         changed = (step.image[60:] != frame[60:]).any(axis=2)
                         painted.append(float((changed & hand[60:]).sum() / hand[60:].sum()))
