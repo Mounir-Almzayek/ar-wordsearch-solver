@@ -18,6 +18,16 @@ from .projection import (
 )
 
 
+class Sheet(Protocol):
+    """Bend of the paper that was removed before tracking."""
+
+    def bend(self, points: np.ndarray) -> np.ndarray:
+        """Move image points of the flat page to the bent sheet."""
+
+    def curve(self, layer: np.ndarray, origin: tuple[int, int] = (0, 0)) -> np.ndarray:
+        """Bend a layer that was drawn for the flat page. origin is its place in the frame."""
+
+
 class Occlusion(Protocol):
     """Canonical mask from tracking. True means covered; invalid means unknown."""
 
@@ -91,6 +101,7 @@ class ArRenderer:
         token: Hashable | None,
         occlusion: Occlusion | None,
         state: str,
+        sheet: Sheet | None = None,
         confirmed: bool = True,
         fps: float | None = None,
         words: Sequence[str] = (),
@@ -102,6 +113,7 @@ class ArRenderer:
         h_g2f is the raw pose of this frame or None. token identifies the last accepted
         content, or None. confirmed is False while tracking doubts that it is still the same
         page: strokes are hidden but the bar keeps the words, so it does not flicker.
+        With a bent sheet, h_g2f belongs to the flattened frame and the strokes are bent back.
         Pass an all-False mask when nothing is covered; a missing or invalid mask hides the
         overlay instead of assuming clear cells.
         """
@@ -129,7 +141,8 @@ class ArRenderer:
         if reason:
             image = frame.copy()
         else:
-            image = composite(frame, self._overlay, pose, occlusion.mask_g)
+            curve = None if sheet is None else sheet.curve
+            image = composite(frame, self._overlay, pose, occlusion.mask_g, curve)
         if self.mirror:
             image = cv2.flip(image, 1)
         results = solution.results if current else None

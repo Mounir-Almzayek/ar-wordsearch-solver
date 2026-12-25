@@ -8,7 +8,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from ar_wordsearch.ar.renderer import ArRenderer, Solution
+from ar_wordsearch.ar.renderer import ArRenderer, Sheet, Solution
 from ar_wordsearch.search.solver import WordResult, solve
 from ar_wordsearch.video.source import FramePacket
 
@@ -32,6 +32,7 @@ class FrameMetrics:
     inliers: int
     reprojection_error_px: float | None
     occluded_share: float | None
+    bend_px: float | None = None  # largest bend of the sheet, empty if no printed frame was seen
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Step:
     image: np.ndarray
     metrics: FrameMetrics
     h_g2f: np.ndarray | None
+    sheet: Sheet | None = None
 
 
 def fit_frame(bgr: np.ndarray) -> np.ndarray:
@@ -76,13 +78,20 @@ def quality(results: Sequence[WordResult]) -> tuple[int, int]:
     return sum(bool(r.hits) for r in results), sum(r.status == "EXACT" for r in results)
 
 
-def annotate(frame: np.ndarray, result: Any, shape: tuple[int, int] | None) -> np.ndarray:
+def annotate(
+    frame: np.ndarray, result: Any, shape: tuple[int, int] | None, sheet: Sheet | None = None
+) -> np.ndarray:
     """Debug view: tracked outline, first corner and cells considered covered."""
     frame = frame.copy()
     if not result.pose.valid:
         return frame
-    corners = np.rint(result.pose.corners_f).astype(np.int32)
-    cv2.polylines(frame, [corners], True, (0, 255, 0), 2, cv2.LINE_AA)
+    corners = np.asarray(result.pose.corners_f, np.float64)
+    ends = np.roll(corners, -1, axis=0)
+    outline = np.concatenate([np.linspace(a, b, 12) for a, b in zip(corners, ends)])
+    if sheet is not None:
+        corners, outline = sheet.bend(corners), sheet.bend(outline)
+    corners, outline = (np.rint(points).astype(np.int32) for points in (corners, outline))
+    cv2.polylines(frame, [outline], True, (0, 255, 0), 2, cv2.LINE_AA)
     cv2.circle(frame, corners[0].tolist(), 7, (0, 0, 255), cv2.FILLED, cv2.LINE_AA)
     if result.mask is not None and shape is not None:
         rows, cols = shape
@@ -90,8 +99,9 @@ def annotate(frame: np.ndarray, result: Any, shape: tuple[int, int] | None) -> n
         hidden = np.argwhere(result.mask.mask_g[p // 2 :: p, p // 2 :: p])
         if len(hidden):
             centers = (hidden[:, ::-1] + 0.5) * p - 0.5
-            points = cv2.perspectiveTransform(centers[None].astype(np.float64), result.pose.h_g2f)
-            for x, y in np.rint(points[0]).astype(int).tolist():
+            points = cv2.perspectiveTransform(centers[None], result.pose.h_g2f)[0]
+            points = points if sheet is None else sheet.bend(points)
+            for x, y in np.rint(points).astype(int).tolist():
                 cv2.drawMarker(frame, (x, y), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 12, 2)
     return frame
 
@@ -101,6 +111,7 @@ class Controller:
 
     prepare turns a frame into the full grayscale image used by the session.
     session follows the step/reset interface and result fields of the T4 TrackingSession.
+    finish receives the pose after each step. sheet returns the bend that prepare removed.
     refine may return better cell readings of the page that is already solved, or None.
     """
 
@@ -114,6 +125,9 @@ class Controller:
         cell_px: int,
         low_confidence: float | None = None,
         refine: Callable[[np.ndarray, Any], np.ndarray | None] = lambda gray, result: None,
+        finish: Callable[[np.ndarray | None], None] = lambda h_g2f: None,
+        sheet: Callable[[], Sheet | None] = lambda: None,
+        bend: Callable[[], float | None] = lambda: None,
         on_reset: Callable[[], None] = lambda: None,
     ) -> None:
         self.prepare = prepare
@@ -125,6 +139,9 @@ class Controller:
         self.debug = False
         self.searches = 0
         self._refine = refine
+        self._finish = finish
+        self._sheet = sheet
+        self._bend = bend
         self._on_reset = on_reset
         self._notes: tuple[str, ...] = ()
 
@@ -158,6 +175,8 @@ class Controller:
         gray = self.prepare(packet)
         prepared = perf_counter()
         result = self.session.step(gray, packet.frame_id)
+        self._finish(result.pose.h_g2f if result.pose.valid else None)
+        sheet = self._sheet()
         tracked = perf_counter()
         search_ms = None
         if result.matrix_to_search is not None:
@@ -171,7 +190,7 @@ class Controller:
         searched = perf_counter()
         solution = self.renderer.solution
         if self.debug:
-            frame = annotate(frame, result, solution.shape if solution else None)
+            frame = annotate(frame, result, solution.shape if solution else None, sheet)
         shown = self.renderer.render(
             frame,
             packet.timestamp,
@@ -179,6 +198,7 @@ class Controller:
             token=result.version,
             confirmed=result.overlay_allowed,
             occlusion=result.mask,
+            sheet=sheet,
             state=result.state.value,
             fps=fps,
             words=self.words,
@@ -199,6 +219,7 @@ class Controller:
             inliers=result.pose.inlier_count,
             reprojection_error_px=result.pose.reprojection_error_px,
             occluded_share=result.mask.coverage if result.mask is not None else None,
+            bend_px=self._bend(),
         )
         # Shown on the next frame, because the bar is part of the measured time.
         self._notes = (
@@ -206,4 +227,4 @@ class Controller:
             f"   render {metrics.render_ms:.1f} ms   frame {gray.shape[1]}x{gray.shape[0]}",
             f"overlay {metrics.overlay}   inliers {metrics.inliers}   searches {self.searches}",
         )
-        return Step(shown.image, metrics, shown.h_g2f)
+        return Step(shown.image, metrics, shown.h_g2f, sheet)

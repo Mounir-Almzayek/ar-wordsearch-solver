@@ -139,21 +139,37 @@ def against_a_window():
     return dark
 
 
-def test_search_switches_the_threshold_for_a_page_against_the_light():
-    frame = FramePacket(0, 0, against_a_window())
-    for method, found in (("otsu", False), ("adaptive", True)):
-        detector = stages.GridDetector(method)
-        assert (detector.detect(detector.prepare(frame)) is not None) == found
-    detector = stages.GridDetector()
-    gray = detector.prepare(frame)
-    assert detector.detect(gray) is None
-    assert detector.detect(gray).shape == (10, 10)
+def attempts(detector, frame, count):
+    """Repeated searches in one picture, as the tracking session does it."""
+    shapes = []
+    for i in range(count):
+        found = detector.detect(detector.prepare(FramePacket(i, i / 30, frame)))
+        shapes.append(None if found is None else found.shape)
+    return shapes
+
+
+def test_search_finds_a_page_against_the_light():
+    frame = against_a_window()
+    assert attempts(stages.GridDetector("otsu"), frame, 1) == [None]
+    assert (10, 10) in attempts(stages.GridDetector(), frame, 3)
 
 
 def test_tracked_pages_never_use_the_adaptive_threshold():
-    detector = stages.GridDetector(searching=lambda: False)
-    gray = detector.prepare(FramePacket(0, 0, against_a_window()))
-    assert [detector.detect(gray) for _ in range(3)] == [None] * 3
+    detector = stages.GridDetector(pose=lambda: np.eye(3))
+    assert attempts(detector, against_a_window(), 3) == [None] * 3
+
+
+@pytest.mark.parametrize("bend", [-1.0, 0.7, 1.2])
+def test_strongly_bent_sheet_is_found_and_read(bend):
+    frame, corners = photograph(CASES[0])
+    frame = bent(frame, corners, bend)
+    assert set(attempts(stages.GridDetector("otsu"), frame, 1)) <= {None, (10, 10)}
+    controller = stages.build_controller(WORDS, Inline())
+    for i in range(20):
+        step = controller.step(FramePacket(i, i / 30, frame))
+    assert step.metrics.overlay == "drawn" and step.sheet is not None
+    found = {r.word: bool(r.hits) for r in controller.renderer.solution.results}
+    assert found == {r.word: bool(r.hits) for r in solve(CASES[0]["labels"], WORDS)}
 
 
 def test_page_held_by_a_shaking_hand_is_solved():
@@ -249,10 +265,8 @@ def test_solution_stays_while_the_sheet_bends():
     assert np.mean(shown[20:]) > 0.9 and controller.session.track <= 3
 
 
-def test_replaced_page_of_the_same_size_never_shows_the_old_words():
-    first = {**CASES[0]}
-    frame, corners = photograph(first)
-    n = len(first["labels"])
+def another_puzzle(frame, corners, n):
+    """The same sheet with other letters."""
     p = int(np.linalg.norm(corners[1] - corners[0]) / n)
     x0, y0 = corners[0].round().astype(int)
     other = frame.copy()
@@ -262,13 +276,62 @@ def test_replaced_page_of_the_same_size_never_shows_the_old_words():
             place = x0 + c * p + p // 4, y0 + r * p + 3 * p // 4
             letter = "BDFHJ"[(3 * r + 7 * c) % 5]
             cv2.putText(other, letter, place, cv2.FONT_HERSHEY_DUPLEX, p / 45, (15, 15, 15), 2)
+    return other
+
+
+def held(frame, corners, depth=0.5):
+    """Two thumbs as bright as the paper cover the frame and this many cells next to it."""
+    result = frame.copy()
+    size = float(corners[1, 0] - corners[0, 0])
+    y = round(float(corners[0, 1]) + 0.55 * size)
+    for side, away in ((corners[0, 0], -1), (corners[1, 0], 1)):
+        tip = round(float(side) - away * depth * size / 10), y
+        end = round(float(side) + away * 0.4 * size), y + round(0.1 * size)
+        cv2.line(result, tip, end, (170, 200, 235), round(size / 9), cv2.LINE_AA)
+    return result
+
+
+def show(controller, frames, start=0):
+    """Run some frames and return whether each one had an overlay."""
+    drawn = []
+    for i, frame in enumerate(frames, start):
+        step = controller.step(FramePacket(i, i / 30, frame))
+        drawn.append(step.metrics.overlay == "drawn")
+    return drawn
+
+
+def test_replaced_page_of_the_same_size_never_shows_the_old_words():
+    frame, corners = photograph(CASES[0])
+    other = another_puzzle(frame, corners, len(CASES[0]["labels"]))
     controller = stages.build_controller(WORDS, Inline())
-    for i in range(100):
-        step = controller.step(FramePacket(i, i / 30, frame if i < 30 else other))
-        if i == 29:
-            assert step.metrics.overlay == "drawn"
-        if i >= 30 and step.metrics.overlay == "drawn":
+    assert show(controller, [frame] * 30)[-1]
+    for i in range(30, 100):
+        if show(controller, [other], i)[0]:
             assert not any(r.hits for r in controller.renderer.solution.results)
+
+
+@pytest.mark.parametrize("bend", [0.0, 0.6])
+def test_lost_page_comes_back_while_thumbs_hold_it(bend):
+    frame, corners = photograph(CASES[0])
+    controller = stages.build_controller(WORDS, Inline())
+    assert show(controller, [bent(frame, corners, bend)] * 30)[-1]
+    assert not any(show(controller, [np.full_like(frame, 120)] * 20, 30)[3:])
+    drawn = show(controller, [held(bent(frame, corners, bend), corners)] * 60, 50)
+    assert all(drawn[-20:]) and controller.session.recognized >= 1
+    found = {r.word: bool(r.hits) for r in controller.renderer.solution.results}
+    assert found == {r.word: bool(r.hits) for r in solve(CASES[0]["labels"], WORDS)}
+
+
+def test_thumbs_never_confirm_another_puzzle():
+    frame, corners = photograph(CASES[0])
+    other = held(another_puzzle(frame, corners, len(CASES[0]["labels"])), corners)
+    controller = stages.build_controller(WORDS, Inline())
+    assert show(controller, [frame] * 30)[-1]
+    show(controller, [np.full_like(frame, 120)] * 20, 30)
+    for i in range(50, 130):
+        if show(controller, [other], i)[0]:
+            assert not any(r.hits for r in controller.renderer.solution.results)
+    assert controller.session.recognized == 0
 
 
 def test_reset_works_while_a_reading_is_running():
