@@ -33,7 +33,6 @@ class DeliveryConfig:
 
 @dataclass(frozen=True)
 class _Item(Generic[Raw]):
-    grid: np.ndarray
     time: float
     reading: Raw
 
@@ -41,30 +40,35 @@ class _Item(Generic[Raw]):
 class BackgroundReader(Generic[Raw, Reading]):
     """Reader callback that returns at once, with an empty reading while it has no news.
 
-    One reading takes many frames, but the session's voter only remembers its last few calls,
-    so single readings would be forgotten before enough votes exist. This class collects at
-    least `minimum` readings of different frames, fuses them, and then repeats the fused
-    result for `repeats` calls. The evidence still comes from at least `minimum` frames.
+    One reading takes several frames, but the session's voter only remembers its last few
+    calls, so single readings would be forgotten before enough votes exist. This class
+    collects at least `minimum` readings of different frames, fuses them, and then repeats the
+    fused result for `repeats` calls. The evidence still comes from at least `minimum` frames.
 
-    Readings that are old, or whose image no longer matches the page, are dropped.
+    Pages are told apart by their letters. Images are no safe test: two different puzzles
+    looked more alike than one sheet before and after bending. Therefore an older reading is
+    only used together with a new one that has mostly the same letters. `track` changes when
+    the page was lost in between. Nothing read before that is handed over afterwards.
     """
 
     def __init__(
         self,
-        read: Callable[[np.ndarray], Raw | None],
-        fuse: Callable[[np.ndarray, Sequence[Raw]], Reading],
+        read: Callable[[np.ndarray, int], Raw | None],
+        fuse: Callable[[Sequence[Raw]], Reading],
         empty: Callable[[np.ndarray], Reading],
-        same_page: Callable[[np.ndarray, np.ndarray], bool],
+        same_letters: Callable[[Raw, Raw], bool],
         executor: Executor,
         config: DeliveryConfig = DeliveryConfig(),
+        track: Callable[[], int] = lambda: 0,
         clock: Callable[[], float] = perf_counter,
     ) -> None:
         self._read = read
         self._fuse = fuse
         self._empty = empty
-        self._same_page = same_page
+        self._same_letters = same_letters
         self._executor = executor
         self._config = config
+        self._track = track
         self._clock = clock
         self.completed = 0
         self.reset()
@@ -72,10 +76,11 @@ class BackgroundReader(Generic[Raw, Reading]):
     def reset(self) -> None:
         """Forget all readings. A running job finishes, but its result is ignored."""
         self._job: Future | None = None
-        self._source: tuple[np.ndarray, float] | None = None
+        self._job_track = self._job_time = 0.0
         self._recent: deque[_Item] = deque(maxlen=self._config.window)
         self.fused: Reading | None = None  # latest result, also after its delivery
         self.fusions = 0
+        self._current = self._track()
         self._left = 0  # calls that still get the fused result
 
     def _collect(self) -> bool:
@@ -85,26 +90,28 @@ class BackgroundReader(Generic[Raw, Reading]):
         reading = self._job.result()
         self._job = None
         self.completed += 1
-        if reading is not None:
-            self._recent.append(_Item(*self._source, reading))
-        return reading is not None
-
-    def _discard(self, grid: np.ndarray) -> None:
+        if reading is None or self._job_track != self._current:
+            return False
         oldest = self._clock() - self._config.max_age_s
-        kept = [i for i in self._recent if i.time >= oldest and self._same_page(i.grid, grid)]
-        if len(kept) < len(self._recent):
-            self._recent = deque(kept, self._config.window)
-            self._left = 0
+        kept = [
+            item
+            for item in self._recent
+            if item.time >= oldest and self._same_letters(item.reading, reading)
+        ]
+        self._recent = deque([*kept, _Item(self._job_time, reading)], self._config.window)
+        return True
 
     def feed(self, grid: np.ndarray) -> None:
         """Give the rectified grid of this frame. It is copied before the worker uses it."""
+        if self._track() != self._current:
+            self._current = self._track()
+            self._left = 0
         fresh = self._collect()
-        self._discard(grid)
         if self._job is None:
-            self._source = grid.copy(), self._clock()
-            self._job = self._executor.submit(self._read, self._source[0])
+            self._job_track, self._job_time = self._current, self._clock()
+            self._job = self._executor.submit(self._read, grid.copy(), self._current)
         if fresh and len(self._recent) >= self._config.minimum:
-            self.fused = self._fuse(grid, [item.reading for item in self._recent])
+            self.fused = self._fuse([item.reading for item in self._recent])
             self.fusions += 1
             self._left = self._config.repeats
 

@@ -29,18 +29,19 @@ class Setup:
     """Pages are constant images and a reading is (page value, reading number)."""
 
     def __init__(self, read=None, **config):
-        self.executor, self.time, self.count = ManualExecutor(), 0.0, 0
+        self.executor, self.time, self.count, self.track = ManualExecutor(), 0.0, 0, 1
         self.reader = BackgroundReader(
             read or self.read,
-            lambda grid, readings: tuple(readings),
+            tuple,
             lambda grid: None,
-            lambda a, b: a[0, 0] == b[0, 0],
+            lambda a, b: a[0] == b[0],
             self.executor,
             DeliveryConfig(**config),
+            track=lambda: self.track,
             clock=lambda: self.time,
         )
 
-    def read(self, grid):
+    def read(self, grid, track):
         self.count += 1
         return int(grid[0, 0]), self.count
 
@@ -89,15 +90,26 @@ def test_memory_is_limited_to_the_window():
     assert last == ((1, 3), (1, 4), (1, 5))
 
 
-def test_another_page_drops_old_readings_even_during_delivery():
+def test_other_letters_replace_all_older_readings():
+    s = Setup(minimum=2, repeats=1)
+    s.call()
+    s.read_once()
+    assert s.read_once(page=2) == ((1, 1), (1, 2))
+    assert s.read_once(page=2) is None  # one reading of page 2 is not enough
+    assert s.read_once(page=2) == ((2, 3), (2, 4))
+
+
+def test_nothing_read_before_a_loss_is_delivered_after_it():
     s = Setup(minimum=2, repeats=5)
     s.call()
     s.read_once()
     assert s.read_once() == ((1, 1), (1, 2))
-    assert s.call(page=2) is None  # the running job still belongs to page 1
-    assert s.read_once(page=2) is None
-    assert s.read_once(page=2) is None
-    assert s.read_once(page=2) == ((2, 4), (2, 5))
+    s.track = 2  # the page was lost and something was found again
+    assert s.call() is None
+    assert s.read_once() is None  # this job had started before the loss
+    assert s.reader.completed == 3
+    # A new reading with the same letters may use the older ones again.
+    assert s.read_once() == ((1, 1), (1, 2), (1, 4))
 
 
 def test_old_readings_expire():
@@ -118,11 +130,11 @@ def test_reset_ignores_the_running_job():
 
 
 def test_unclear_readings_are_skipped_and_errors_are_not_hidden():
-    s = Setup(read=lambda grid: None, minimum=1)
+    s = Setup(read=lambda grid, track: None, minimum=1)
     s.call()
     assert s.read_once() is None and s.reader.completed == 1
 
-    def fail(grid):
+    def fail(grid, track):
         raise ValueError("broken template")
 
     s = Setup(read=fail)
