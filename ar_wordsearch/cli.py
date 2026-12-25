@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
+from threading import Condition, Thread
 from time import perf_counter, sleep
 
 import cv2
@@ -50,7 +51,61 @@ def request_720p(source: VideoSource) -> None:
     capture.set(cv2.CAP_PROP_FRAME_HEIGHT, MAX_FRAME[1])
 
 
-def packets(source: VideoSource, hold_s: float, rate: float = 0.0) -> Iterator[FramePacket]:
+class NewestFrame:
+    """Reads a camera in its own thread and hands out only the newest frame.
+
+    Waiting for the camera and decoding its images then happen while the previous frame is
+    processed. Frames that arrive faster than they are processed are skipped, so the video
+    does not lag behind.
+    """
+
+    def __init__(self, source: VideoSource, timeout_s: float = 10.0) -> None:
+        self.files = None
+        self.camera = True
+        self._source = source
+        self._timeout = timeout_s
+        self._changed = Condition()
+        self._packet: FramePacket | None = None
+        self._error: Exception | None = None
+        self._running = True
+        self._thread = Thread(target=self._work, name="camera", daemon=True)
+        self._thread.start()
+
+    def _work(self) -> None:
+        while self._running:
+            packet = error = None
+            try:
+                packet = self._source.read()
+            except (OSError, RuntimeError) as exc:  # raised again in the video loop
+                error = exc
+            with self._changed:
+                self._packet, self._error = packet, error
+                self._running = self._running and packet is not None
+                self._changed.notify()
+
+    def read(self) -> FramePacket | None:
+        """Wait for a frame that was not returned before. None at the end of the source."""
+        with self._changed:
+            ready = self._changed.wait_for(
+                lambda: self._packet is not None or not self._running, self._timeout
+            )
+            if self._error is not None:
+                raise self._error
+            if not ready:
+                raise OSError("The camera delivers no frames")
+            packet, self._packet = self._packet, None
+            return packet
+
+    def close(self) -> None:
+        """Stop reading, then release the camera."""
+        self._running = False
+        self._thread.join(self._timeout)
+        self._source.close()
+
+
+def packets(
+    source: VideoSource | NewestFrame, hold_s: float, rate: float = 0.0
+) -> Iterator[FramePacket]:
     """Read until the end. Still images are repeated, since tracking needs several frames.
 
     rate limits files to that many frames per second. Without a limit the video loop
@@ -192,6 +247,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         words = load_words(args.words)
         source = VideoSource(args.source, BACKENDS[args.backend])
         request_720p(source)
+        if source.camera:
+            source = NewestFrame(source)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     path = args.output / f"frames_{datetime.now():%Y%m%d_%H%M%S_%f}.csv"

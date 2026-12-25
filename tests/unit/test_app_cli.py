@@ -1,4 +1,6 @@
 import csv
+from threading import Semaphore
+from time import monotonic, sleep
 from types import SimpleNamespace
 
 import cv2
@@ -124,6 +126,61 @@ def test_small_camera_images_are_requested_again_as_mjpg():
     assert old.size == 640
 
 
+class SlowCamera:
+    """Delivers numbered frames when the test releases them."""
+
+    camera, files = True, None
+
+    def __init__(self, count=100, error=None):
+        self.next, self.count, self.error, self.closed = 0, count, error, False
+        self.allowed = Semaphore(0)
+
+    def read(self):
+        self.allowed.acquire()
+        if self.next == self.count:
+            if self.error:
+                raise self.error
+            return None
+        self.next += 1
+        return FramePacket(self.next, self.next / 30, np.zeros((4, 4, 3), np.uint8))
+
+    def close(self):
+        self.closed = True
+
+
+def wait_until(condition):
+    end = monotonic() + 5
+    while not condition():
+        assert monotonic() < end
+        sleep(0.001)
+
+
+def test_camera_thread_returns_the_newest_frame_once():
+    camera = SlowCamera()
+    newest = cli.NewestFrame(camera)
+    camera.allowed.release(5)
+    wait_until(lambda: newest._packet is not None and newest._packet.frame_id == 5)
+    assert newest.read().frame_id == 5
+    camera.allowed.release()
+    assert newest.read().frame_id == 6  # waits instead of returning frame 5 again
+    camera.allowed.release()
+    newest.close()
+    assert camera.closed and not newest._thread.is_alive()
+
+
+def test_camera_thread_reports_the_end_errors_and_silence():
+    ended = cli.NewestFrame(SlowCamera(count=0))
+    ended._source.allowed.release()
+    assert ended.read() is None
+    broken = cli.NewestFrame(SlowCamera(count=0, error=OSError("Camera read failed")))
+    broken._source.allowed.release()
+    with pytest.raises(OSError, match="read failed"):
+        broken.read()
+    silent = cli.NewestFrame(SlowCamera(), timeout_s=0.01)
+    with pytest.raises(OSError, match="no frames"):
+        silent.read()
+
+
 def test_files_are_shown_at_a_steady_rate(tmp_path, monkeypatch):
     clock = [0.0]
 
@@ -178,6 +235,24 @@ def test_missing_team_modules_are_explained(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main(["--headless"])
     assert "T2, T3 and T4" in capsys.readouterr().err
+
+
+def test_camera_is_read_in_its_thread_and_released(monkeypatch, tmp_path, caplog):
+    class SteadyCamera(SlowCamera):
+        def read(self):
+            sleep(0.002)
+            self.allowed.release()
+            return super().read()
+
+    camera = SteadyCamera(count=100000)
+    camera.capture = FakeCamera(640)
+    monkeypatch.setattr(cli, "VideoSource", lambda source, backend: camera)
+    controller = FakeController()
+    monkeypatch.setattr(cli, "load_builder", lambda: lambda *a, **k: controller)
+    cli.main(["--headless", "--limit", "5", "--output", str(tmp_path)])
+    assert len(controller.seen) == 5 and camera.closed and camera.capture.size == 1280
+    (path,) = tmp_path.iterdir()
+    assert len(path.read_text().splitlines()) == 6
 
 
 def test_disconnected_camera_ends_with_a_message(monkeypatch, tmp_path, capsys):
