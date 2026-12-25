@@ -1,0 +1,139 @@
+import csv
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from ar_wordsearch import cli
+from ar_wordsearch.pipeline.controller import FrameMetrics, Step
+from ar_wordsearch.video.source import FramePacket, VideoSource
+
+
+class FakeController:
+    def __init__(self, drawn_from=2):
+        self.drawn_from = drawn_from
+        self.debug = False
+        self.renderer = SimpleNamespace(mirror=False)
+        self.resets = 0
+        self.seen = []
+
+    def reset(self):
+        self.resets += 1
+
+    def step(self, packet, fps):
+        i = packet.frame_id
+        self.seen.append((i, self.debug, self.renderer.mirror))
+        overlay = "drawn" if i >= self.drawn_from else "no solution"
+        metrics = FrameMetrics(
+            i, packet.timestamp, "READ", 1, 2, None, 3, i == 0, overlay, 9, None, 0
+        )
+        return Step(packet.bgr, metrics, None)
+
+
+def stream(count):
+    for i in range(count):
+        yield FramePacket(i, i / 10, np.full((60, 80, 3), i, np.uint8))
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    """Replace the window. Assign the keys to return, one per call."""
+    pressed = []
+    monkeypatch.setattr(cv2, "imshow", lambda *a: None)
+    monkeypatch.setattr(cli, "wait_key", lambda delay: pressed.pop(0) if pressed else "")
+    return pressed
+
+
+def test_measurements_and_summary(tmp_path):
+    path = tmp_path / "a" / "frames.csv"
+    summary = cli.run(FakeController(), stream(5), path, tmp_path, headless=True)
+    rows = list(csv.DictReader(path.open()))
+    assert len(rows) == summary.frames == 5
+    assert rows[0]["search_ms"] == "" and float(rows[0]["total_ms"]) >= 0
+    assert (summary.detections, summary.drawn) == (1, 3)
+    assert summary.first_overlay_s == pytest.approx(0.2) and summary.median_fps > 0
+
+
+def test_keys_control_the_application(tmp_path, keys):
+    keys[:] = ["d", "m", "r", "s", "q"]
+    controller = FakeController()
+    summary = cli.run(controller, stream(50), tmp_path / "f.csv", tmp_path / "shots")
+    assert summary.frames == 5 and controller.resets == 1
+    assert controller.seen[1][1:] == (True, False) and controller.seen[2][1:] == (True, True)
+    (shot,) = (tmp_path / "shots").iterdir()
+    assert (cv2.imread(str(shot)) == 3).all()  # raw frame number 3
+
+
+def test_pause_stops_reading_until_resumed_or_quit(tmp_path, keys):
+    keys[:] = ["p", "", "d", "p", "", "p", "q"]
+    controller = FakeController()
+    summary = cli.run(controller, stream(50), tmp_path / "f.csv", tmp_path)
+    assert summary.frames == 3 and not controller.debug and not keys
+
+
+def test_limit_stops_the_run(tmp_path):
+    summary = cli.run(
+        FakeController(), stream(50), tmp_path / "f.csv", tmp_path, headless=True, limit=4
+    )
+    assert summary.frames == 4
+
+
+def test_images_are_held_but_video_is_not(tmp_path, monkeypatch):
+    ticks = iter(np.arange(0, 100, 0.5))
+    monkeypatch.setattr(cli, "perf_counter", lambda: next(ticks))
+    for value in (10, 20):
+        cv2.imwrite(str(tmp_path / f"{value}.png"), np.full((20, 20, 3), value, np.uint8))
+    got = list(cli.packets(VideoSource(tmp_path), hold_s=2))
+    assert [p.frame_id for p in got] == list(range(len(got)))
+    values = [int(p.bgr[0, 0, 0]) for p in got]
+    assert values == sorted(values) and values.count(10) > 1 and values.count(20) > 1
+    video = SimpleNamespace(files=None, read=iter([*stream(3), None]).__next__)
+    assert len(list(cli.packets(video, hold_s=2))) == 3
+
+
+def test_source_is_a_camera_number_or_a_path():
+    parse = cli.build_parser().parse_args
+    assert parse([]).source == 0 and parse(["--source", "2"]).source == 2
+    assert parse(["--source", "a/b.mp4"]).source == "a/b.mp4"
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        (["--source", "missing.mp4"], "missing.mp4"),
+        (["--words", "missing.txt"], "missing.txt"),
+        (["--hold", "0"], "positive"),
+        (["--limit", "0"], "positive"),
+    ],
+)
+def test_bad_arguments_give_a_clear_message(arguments, message, monkeypatch, tmp_path, capsys):
+    words = tmp_path / "words.txt"
+    words.write_text("ONE\nTWO\nSIX\nTEN\nCAT\n")
+    monkeypatch.setattr(cli, "load_builder", lambda: None)
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--words", str(words), "--headless", *arguments])
+    assert stop.value.code == 2 and message in capsys.readouterr().err
+
+
+def test_missing_team_modules_are_explained(monkeypatch, capsys):
+    def missing():
+        raise ModuleNotFoundError("No module named 'x'")
+
+    monkeypatch.setattr(cli, "load_builder", missing)
+    with pytest.raises(SystemExit):
+        cli.main(["--headless"])
+    assert "T2, T3 and T4" in capsys.readouterr().err
+
+
+def test_disconnected_camera_ends_with_a_message(monkeypatch, tmp_path, capsys):
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((20, 20, 3), np.uint8))
+
+    def lost(*args, **options):
+        raise OSError("Camera read failed")
+
+    monkeypatch.setattr(cli, "load_builder", lambda: lambda *a, **k: FakeController())
+    monkeypatch.setattr(cli, "run", lost)
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--headless", "--source", str(tmp_path), "--output", str(tmp_path)])
+    assert stop.value.code == 1 and "Camera read failed" in capsys.readouterr().err
