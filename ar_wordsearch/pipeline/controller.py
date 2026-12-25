@@ -1,0 +1,166 @@
+"""One video frame through tracking, search and rendering. No window, file or camera access."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from time import perf_counter
+from typing import Any
+
+import cv2
+import numpy as np
+
+from ar_wordsearch.ar.renderer import ArRenderer, Solution
+from ar_wordsearch.search.solver import solve
+from ar_wordsearch.video.source import FramePacket
+
+MAX_FRAME = (1280, 720)
+
+
+@dataclass(frozen=True)
+class FrameMetrics:
+    """One row of the measurement file. Empty stages did not run on this frame."""
+
+    frame_id: int
+    timestamp: float
+    state: str
+    prepare_ms: float
+    track_ms: float
+    search_ms: float | None
+    render_ms: float
+    detection_ran: bool
+    overlay: str
+    inliers: int
+    reprojection_error_px: float | None
+    occluded_share: float | None
+
+
+@dataclass(frozen=True)
+class Step:
+    """Display frame, its measurements and the smoothed pose, or None without a valid pose."""
+
+    image: np.ndarray
+    metrics: FrameMetrics
+    h_g2f: np.ndarray | None
+
+
+def fit_frame(bgr: np.ndarray) -> np.ndarray:
+    """Shrink large images to 1280x720 without changing their proportions."""
+    height, width = bgr.shape[:2]
+    scale = min(MAX_FRAME[0] / width, MAX_FRAME[1] / height)
+    if scale >= 1:
+        return bgr
+    size = max(1, round(width * scale)), max(1, round(height * scale))
+    return cv2.resize(bgr, size, interpolation=cv2.INTER_AREA)
+
+
+def annotate(frame: np.ndarray, result: Any, shape: tuple[int, int] | None) -> np.ndarray:
+    """Debug view: tracked outline, first corner and cells considered covered."""
+    frame = frame.copy()
+    if not result.pose.valid:
+        return frame
+    corners = np.rint(result.pose.corners_f).astype(np.int32)
+    cv2.polylines(frame, [corners], True, (0, 255, 0), 2, cv2.LINE_AA)
+    cv2.circle(frame, corners[0].tolist(), 7, (0, 0, 255), cv2.FILLED, cv2.LINE_AA)
+    if result.mask is not None and shape is not None:
+        rows, cols = shape
+        p = result.mask.mask_g.shape[0] // rows
+        hidden = np.argwhere(result.mask.mask_g[p // 2 :: p, p // 2 :: p])
+        if len(hidden):
+            centers = (hidden[:, ::-1] + 0.5) * p - 0.5
+            points = cv2.perspectiveTransform(centers[None].astype(np.float64), result.pose.h_g2f)
+            for x, y in np.rint(points[0]).astype(int).tolist():
+                cv2.drawMarker(frame, (x, y), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 12, 2)
+    return frame
+
+
+class Controller:
+    """Connects the injected tracking session with word search and the AR renderer.
+
+    prepare turns a frame into the full grayscale image used by the session.
+    session follows the step/reset interface and result fields of the T4 TrackingSession.
+    """
+
+    def __init__(
+        self,
+        prepare: Callable[[FramePacket], np.ndarray],
+        session: Any,
+        words: Sequence[str],
+        renderer: ArRenderer,
+        *,
+        cell_px: int,
+        low_confidence: float | None = None,
+        on_reset: Callable[[], None] = lambda: None,
+    ) -> None:
+        self.prepare = prepare
+        self.session = session
+        self.words = tuple(words)
+        self.renderer = renderer
+        self.cell_px = cell_px
+        self.low_confidence = low_confidence
+        self.debug = False
+        self.searches = 0
+        self._on_reset = on_reset
+        self._notes: tuple[str, ...] = ()
+
+    def reset(self) -> None:
+        """Forget the page, its pose and its solution."""
+        self.session.reset()
+        self.renderer.reset()
+        self._on_reset()
+
+    def step(self, packet: FramePacket, fps: float | None = None) -> Step:
+        """Process one packet. Frame ids and timestamps must increase."""
+        start = perf_counter()
+        frame = fit_frame(packet.bgr)
+        packet = FramePacket(packet.frame_id, packet.timestamp, frame)
+        gray = self.prepare(packet)
+        prepared = perf_counter()
+        result = self.session.step(gray, packet.frame_id)
+        tracked = perf_counter()
+        search_ms = None
+        if result.matrix_to_search is not None:
+            # Candidates allow tolerant search. Letters alone allow exact search only.
+            evidence = result.search_evidence
+            letters = result.matrix_to_search if evidence is None else evidence
+            found = solve(letters, self.words, low_confidence=self.low_confidence)
+            shape = len(letters), len(letters[0])
+            self.renderer.set_solution(Solution(result.version, shape, self.cell_px, found))
+            self.searches += 1
+            search_ms = (perf_counter() - tracked) * 1000
+        searched = perf_counter()
+        solution = self.renderer.solution
+        if self.debug:
+            frame = annotate(frame, result, solution.shape if solution else None)
+        shown = self.renderer.render(
+            frame,
+            packet.timestamp,
+            h_g2f=result.pose.h_g2f if result.pose.valid else None,
+            token=result.version,
+            confirmed=result.overlay_allowed,
+            occlusion=result.mask,
+            state=result.state.value,
+            fps=fps,
+            words=self.words,
+            debug=self._notes if self.debug else (),
+        )
+        done = perf_counter()
+        metrics = FrameMetrics(
+            frame_id=packet.frame_id,
+            timestamp=packet.timestamp,
+            state=result.state.value,
+            prepare_ms=(prepared - start) * 1000,
+            track_ms=(tracked - prepared) * 1000,
+            search_ms=search_ms,
+            render_ms=(done - searched) * 1000,
+            detection_ran=result.detection_ran,
+            overlay=shown.reason or "drawn",
+            inliers=result.pose.inlier_count,
+            reprojection_error_px=result.pose.reprojection_error_px,
+            occluded_share=result.mask.coverage if result.mask is not None else None,
+        )
+        # Shown on the next frame, because the bar is part of the measured time.
+        self._notes = (
+            f"prepare {metrics.prepare_ms:.1f}   track {metrics.track_ms:.1f}"
+            f"   render {metrics.render_ms:.1f} ms",
+            f"overlay {metrics.overlay}   inliers {metrics.inliers}   searches {self.searches}",
+        )
+        return Step(shown.image, metrics, shown.h_g2f)
