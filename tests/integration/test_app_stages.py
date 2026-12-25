@@ -186,13 +186,24 @@ def test_fusion_settles_letters_that_flip_between_frames():
     assert fuse(fusion, make_page(2), q, q, o)[0] == "Q"
 
 
-def test_fusion_accepts_a_really_different_letter_and_rejects_unreadable_cells():
+def test_fusion_accepts_a_really_different_letter():
     fusion, page = stages.LetterFusion(), make_page(1)
     a, z = cell(("A", 0.9), ("R", 0.4)), cell(("Z", 0.9), ("A", 0.3))
     assert fuse(fusion, page, a, a, a)[0] == "A"
     assert fuse(fusion, page, z, z, z)[0] == "Z"
-    letter, confidence, _ = fuse(fusion, page, CellReading(), CellReading(), a)
-    assert letter == "" and confidence == 0
+    # A cell that was readable before keeps its letter while something hides it.
+    assert fuse(fusion, page, CellReading(), CellReading(), a)[0] == "Z"
+
+
+def test_unreadable_cell_does_not_block_the_page_and_is_never_searched():
+    fusion, page = stages.LetterFusion(), make_page(1)
+    letter, confidence, evidence = fuse(fusion, page, *[CellReading()] * 3)
+    assert letter == fusion.FILLER and confidence == stages.READER_FLOOR
+    assert not evidence.valid and evidence.char is None
+    matrix = np.full((8, 8), None, object)
+    matrix[:] = cell(("A", 0.9), confidence=0.9)
+    matrix[:4] = CellReading()  # half of the page is too much
+    assert (fusion(make_page(3), [matrix] * 3).letters[:4] == "").all()
 
 
 def test_reset_works_while_a_reading_is_running():

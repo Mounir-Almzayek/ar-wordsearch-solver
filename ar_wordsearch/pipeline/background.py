@@ -74,7 +74,8 @@ class BackgroundReader(Generic[Raw, Reading]):
         self._job: Future | None = None
         self._source: tuple[np.ndarray, float] | None = None
         self._recent: deque[_Item] = deque(maxlen=self._config.window)
-        self._fused: Reading | None = None
+        self.fused: Reading | None = None  # latest result, also after its delivery
+        self.fusions = 0
         self._left = 0  # calls that still get the fused result
 
     def _collect(self) -> bool:
@@ -95,7 +96,7 @@ class BackgroundReader(Generic[Raw, Reading]):
             self._recent = deque(kept, self._config.window)
             self._left = 0
 
-    def __call__(self, grid: np.ndarray) -> Reading:
+    def feed(self, grid: np.ndarray) -> None:
         """Give the rectified grid of this frame. It is copied before the worker uses it."""
         fresh = self._collect()
         self._discard(grid)
@@ -103,9 +104,14 @@ class BackgroundReader(Generic[Raw, Reading]):
             self._source = grid.copy(), self._clock()
             self._job = self._executor.submit(self._read, self._source[0])
         if fresh and len(self._recent) >= self._config.minimum:
-            self._fused = self._fuse(grid, [item.reading for item in self._recent])
+            self.fused = self._fuse(grid, [item.reading for item in self._recent])
+            self.fusions += 1
             self._left = self._config.repeats
+
+    def __call__(self, grid: np.ndarray) -> Reading:
+        """Feed the grid, then return the fused reading or an empty one."""
+        self.feed(grid)
         if self._left:
             self._left -= 1
-            return self._fused
+            return self.fused
         return self._empty(grid)
