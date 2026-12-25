@@ -17,7 +17,7 @@ from ar_wordsearch.search.solver import solve
 from ar_wordsearch.tracking.config import SessionConfig, StabilityConfig
 from ar_wordsearch.tracking.identity import IdentityConfig
 from ar_wordsearch.tracking.photometry import cell_structure
-from ar_wordsearch.video.preprocess import Processed, Settings, ink_mask, preprocess
+from ar_wordsearch.video.preprocess import Settings, ink_mask
 from ar_wordsearch.video.source import FramePacket
 
 from .background import BackgroundReader, DeliveryConfig
@@ -43,9 +43,10 @@ DETECTION_WIDTH = 960
 # finds more words than the 0.3 of the T3 report, while 0.5 starts to invent absent words.
 LOW_CONFIDENCE = 0.40
 READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
-# The T4 default of 1.2 px per frame never accepts a page held by hand (measured: 1 to 9 px).
-# T4 still rejects unsharp frames, and at least three readings must agree.
-STABILITY = StabilityConfig(enter_motion_px=10.0, exit_motion_px=14.0)
+# The T4 default of 1.2 px per frame never accepts a page held by hand. The limit counts per
+# frame, so a slow computer needs more: at 12 frames per second a moving hand reached 17 px.
+# T4 still rejects unsharp frames, and at least five readings are averaged.
+STABILITY = StabilityConfig(enter_motion_px=16.0, exit_motion_px=24.0)
 KEEP_MARGIN = 0.05  # mean score by which another letter must win to replace a chosen one
 MAX_UNREADABLE = 0.05  # share of cells that may stay unknown without blocking the puzzle
 TIE_MARGIN = 1.3  # confidence ratio; the right direction reached 1.7 on both examples
@@ -62,7 +63,7 @@ def _load_t2() -> Callable:
 
 
 class GridDetector:
-    """T1 preprocessing on every frame and T2 detection when tracking asks for it.
+    """Prepares every frame, and runs T2 on a T1 ink mask when tracking asks for it.
 
     Every stage receives the image with normalized light, because T2 counts rows and columns
     with a single threshold and loses the darker part of a page. The frame itself is searched
@@ -82,33 +83,32 @@ class GridDetector:
         self._methods = auto if threshold == "auto" else single
         self._method = 0
         self._searching = searching
-        self.settings = self._settings(self._methods[0][0])
         self._detect = _load_t2()
-        self._data: Processed | None = None
+        self._raw: np.ndarray | None = None
         self._gray: np.ndarray | None = None
 
-    @staticmethod
-    def _settings(threshold: str) -> Settings:
-        return Settings(width=DETECTION_WIDTH, threshold=threshold)
-
     def prepare(self, packet: FramePacket) -> np.ndarray:
-        self._data = preprocess(packet, self.settings)
-        self._gray = flatten_light(self._data.gray_full)
+        """Grayscale image with normalized light. Smaller images are made only for detection."""
+        self._raw = cv2.cvtColor(packet.bgr, cv2.COLOR_BGR2GRAY)
+        self._gray = flatten_light(self._raw)
         return self._gray
 
     def detect(self, gray: np.ndarray) -> Detection | None:
-        """Detect on the small image of the frame last given to prepare."""
-        data = self._data
-        if data is None or self._gray is not gray:
+        """Detect on a small copy of the frame last given to prepare."""
+        if self._raw is None or self._gray is not gray:
             raise ValueError("Expected the frame that was just prepared")
-        # T1 thresholds the full image, while T2 needs a mask of the small one.
         searching = self._searching()
         method, grow = self._methods[self._method if searching else 0]
-        binary = ink_mask(data.gray_small, self._settings(method))
+        height, width = gray.shape
+        scale = min(1.0, DETECTION_WIDTH / width)
+        size = round(width * scale), max(1, round(height * scale))
+        raw, small = (
+            image if scale == 1 else cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+            for image in (self._raw, gray)
+        )
+        binary = ink_mask(raw, Settings(threshold=method))
         if grow:
             binary = widened_frames(binary, grow)
-        height, width = data.gray_small.shape
-        small = cv2.resize(gray, (width, height), interpolation=cv2.INTER_AREA)
         hit = self._detect(small, binary, cell_size=CELL_PX)
         if hit is None or not all(8 <= n <= 16 for n in (hit.grid.rows, hit.grid.cols)):
             if searching:
@@ -116,9 +116,7 @@ class GridDetector:
             return None
         grid = hit.grid
         shape = grid.rows, grid.cols
-        return adapt_grid_geometry(
-            grid.H_g2f, shape, grid.cell_px, data.gray_small.shape, gray.shape
-        )
+        return adapt_grid_geometry(grid.H_g2f, shape, grid.cell_px, small.shape, gray.shape)
 
 
 @dataclass(frozen=True)
