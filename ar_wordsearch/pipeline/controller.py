@@ -52,6 +52,22 @@ def fit_frame(bgr: np.ndarray) -> np.ndarray:
     return cv2.resize(bgr, size, interpolation=cv2.INTER_AREA)
 
 
+def advice(result: Any) -> str:
+    """Tell the user what the tracking session is waiting for. Empty while it tracks."""
+    state = result.state.value
+    if state == "TRACK":
+        return ""
+    if result.stability is None or result.clarity is None:
+        return "Show the whole black frame around the letters"
+    if not result.clarity.full_grid_visible:
+        return "Keep all four corners of the grid in view"
+    if not result.stability.stable:
+        return "Hold the page still, or put it on a stand"
+    if not result.clarity.plausible.all():
+        return "Some letters are unclear: move closer, avoid glare and shadows"
+    return "Reading the letters, please wait"
+
+
 def annotate(frame: np.ndarray, result: Any, shape: tuple[int, int] | None) -> np.ndarray:
     """Debug view: tracked outline, first corner and cells considered covered."""
     frame = frame.copy()
@@ -140,6 +156,7 @@ class Controller:
             state=result.state.value,
             fps=fps,
             words=self.words,
+            hint=advice(result),
             debug=self._notes if self.debug else (),
         )
         done = perf_counter()
@@ -160,7 +177,7 @@ class Controller:
         # Shown on the next frame, because the bar is part of the measured time.
         self._notes = (
             f"prepare {metrics.prepare_ms:.1f}   track {metrics.track_ms:.1f}"
-            f"   render {metrics.render_ms:.1f} ms",
+            f"   render {metrics.render_ms:.1f} ms   frame {gray.shape[1]}x{gray.shape[0]}",
             f"overlay {metrics.overlay}   inliers {metrics.inliers}   searches {self.searches}",
         )
         return Step(shown.image, metrics, shown.h_g2f)

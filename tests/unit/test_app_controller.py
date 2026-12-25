@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -7,7 +8,7 @@ import pytest
 
 from ar_wordsearch.ar.projection import pose_from_corners
 from ar_wordsearch.ar.renderer import ArRenderer
-from ar_wordsearch.pipeline.controller import Controller, fit_frame
+from ar_wordsearch.pipeline.controller import Controller, advice, fit_frame
 from ar_wordsearch.video.source import FramePacket
 
 P = 24
@@ -17,6 +18,8 @@ BAR = 170
 
 
 class State(Enum):
+    SEARCH = "SEARCH"
+    LOCK = "LOCK"
     READ = "READ"
     TRACK = "TRACK"
 
@@ -49,6 +52,8 @@ class Result:
     search_evidence: np.ndarray | None = None
     overlay_allowed: bool = True
     detection_ran: bool = False
+    stability: object | None = None
+    clarity: object | None = None
 
 
 class Session:
@@ -179,6 +184,24 @@ def test_debug_view_survives_a_lost_page():
     controller, _ = make(Result(pose=Pose(False, None, None, 0, None), mask=None, version=None))
     controller.debug = True
     assert controller.step(packet()).metrics.overlay == "no solution"
+
+
+def test_advice_names_what_is_missing():
+    def waiting(stable=True, corners=True, clear=True):
+        cells = np.full((8, 10), True)
+        cells[0, 0] = clear
+        return Result(
+            State.READ,
+            stability=SimpleNamespace(stable=stable),
+            clarity=SimpleNamespace(full_grid_visible=corners, plausible=cells),
+        )
+
+    assert "black frame" in advice(Result(State.SEARCH))
+    assert "corners" in advice(waiting(corners=False, stable=False))
+    assert "still" in advice(waiting(stable=False))
+    assert "unclear" in advice(waiting(clear=False))
+    assert "Reading" in advice(waiting())
+    assert advice(Result(State.TRACK)) == ""
 
 
 def test_large_images_shrink_to_720p_and_keep_their_shape():

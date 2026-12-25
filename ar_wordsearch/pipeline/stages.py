@@ -14,7 +14,7 @@ from ar_wordsearch.ar.renderer import ArRenderer
 from ar_wordsearch.recognition.orientation import Orientation, rank_orientations
 from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader
 from ar_wordsearch.search.solver import solve
-from ar_wordsearch.tracking.config import SessionConfig
+from ar_wordsearch.tracking.config import SessionConfig, StabilityConfig
 from ar_wordsearch.tracking.identity import IdentityConfig
 from ar_wordsearch.tracking.photometry import cell_structure
 from ar_wordsearch.video.preprocess import Processed, Settings, ink_mask, preprocess
@@ -22,6 +22,7 @@ from ar_wordsearch.video.source import FramePacket
 
 from .background import BackgroundReader, DeliveryConfig
 from .controller import Controller
+from .state import TrackingState
 from .t4_adapters import OrientationMemo, adapt_cell_readings, adapt_grid_geometry
 from .t4_session import Detection, Reading, TrackingSession
 from .voting import VotingConfig
@@ -31,6 +32,9 @@ READER_SCALE = 2  # enlarging cells for the reader removes most unstable letters
 DETECTION_WIDTH = 960
 LOW_CONFIDENCE = 0.30  # T3 report value: cells below it may use their other candidates
 READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
+# The T4 default of 1.2 px per frame never accepts a page held by hand (measured: 1 to 9 px).
+# T4 still rejects unsharp frames, and at least three readings must agree.
+STABILITY = StabilityConfig(enter_motion_px=10.0, exit_motion_px=14.0)
 KEEP_MARGIN = 0.05  # mean score by which another letter must win to replace a chosen one
 TIE_MARGIN = 1.3  # confidence ratio; the right direction reached 1.7 on both examples
 _T2_FOLDER = Path(__file__).resolve().parents[2] / "scripts" / "t2"
@@ -46,12 +50,26 @@ def _load_t2() -> Callable:
 
 
 class GridDetector:
-    """T1 preprocessing on every frame and T2 detection when tracking asks for it."""
+    """T1 preprocessing on every frame and T2 detection when tracking asks for it.
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    With "auto", a failed search is repeated with the other threshold method. Otsu fails when
+    a window behind the page is much brighter than the page. The adaptive method finds such
+    pages, but near a hand it can return wrong corners, so a tracked page only uses Otsu.
+    """
+
+    def __init__(
+        self, threshold: str = "auto", searching: Callable[[], bool] = lambda: True
+    ) -> None:
+        self._methods = ("otsu", "adaptive") if threshold == "auto" else (threshold,)
+        self._method = 0
+        self._searching = searching
+        self.settings = self._settings(self._methods[0])
         self._detect = _load_t2()
         self._data: Processed | None = None
+
+    @staticmethod
+    def _settings(threshold: str) -> Settings:
+        return Settings(width=DETECTION_WIDTH, threshold=threshold)
 
     def prepare(self, packet: FramePacket) -> np.ndarray:
         self._data = preprocess(packet, self.settings)
@@ -63,14 +81,16 @@ class GridDetector:
         if data is None or data.gray_full is not gray:
             raise ValueError("Expected the frame that was just prepared")
         # T1 thresholds the full image, while T2 needs a mask of the small one.
-        binary = ink_mask(data.gray_small, self.settings)
+        searching = self._searching()
+        method = self._methods[self._method if searching else 0]
+        binary = ink_mask(data.gray_small, self._settings(method))
         hit = self._detect(data.gray_small, binary, cell_size=CELL_PX)
-        if hit is None:
+        if hit is None or not all(8 <= n <= 16 for n in (hit.grid.rows, hit.grid.cols)):
+            if searching:
+                self._method = (self._method + 1) % len(self._methods)
             return None
         grid = hit.grid
         shape = grid.rows, grid.cols
-        if not all(8 <= n <= 16 for n in shape):
-            return None
         return adapt_grid_geometry(
             grid.H_g2f, shape, grid.cell_px, data.gray_small.shape, gray.shape
         )
@@ -205,10 +225,12 @@ def empty_reading(grid: np.ndarray) -> Reading:
 
 
 def build_controller(
-    words: Sequence[str], executor: Executor, *, threshold: str = "otsu", mirror: bool = False
+    words: Sequence[str], executor: Executor, *, threshold: str = "auto", mirror: bool = False
 ) -> Controller:
     """Connect all stages. The executor should have one worker."""
-    detector = GridDetector(Settings(width=DETECTION_WIDTH, threshold=threshold))
+    detector = GridDetector(
+        threshold, lambda: session.policy.state in (TrackingState.SEARCH, TrackingState.LOST)
+    )
     letters = LetterReader(words)
     fusion = LetterFusion()
     votes = VotingConfig().min_votes
@@ -220,6 +242,7 @@ def build_controller(
     session = TrackingSession(
         detector.detect,
         reader,
+        stability=STABILITY,
         session=SessionConfig(min_reader_confidence=READER_FLOOR, min_current_agreement=1.0),
     )
 

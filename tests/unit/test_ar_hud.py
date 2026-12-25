@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from ar_wordsearch.ar.canvas import PALETTE
-from ar_wordsearch.ar.hud import MISSING, PENDING, Status, draw_status, entries
+from ar_wordsearch.ar.hud import HINT, MISSING, PENDING, Status, draw_status, entries
 from ar_wordsearch.search.solver import WordHit, WordResult
 
 WORDS = ("CAT", "DOG", "BIRD")
@@ -58,6 +58,13 @@ def test_text_changes_with_state_and_fps():
 
     base = bar("TRACK", 20)
     assert (bar("LOST", 20) != base).any() and (bar("TRACK", 31) != base).any()
+
+
+def test_hint_gets_its_own_line():
+    plain, hinted = (np.zeros((720, 1280, 3), np.uint8) for _ in range(2))
+    low = draw_status(plain, Status("LOCK", 20, WORDS))
+    high = draw_status(hinted, Status("LOCK", 20, WORDS, hint="Hold the page still"))
+    assert high > low and has_color(hinted, HINT) and not has_color(plain, HINT)
 
 
 @pytest.mark.parametrize("size", [(720, 1280), (480, 640), (1280, 720), (60, 80)])
