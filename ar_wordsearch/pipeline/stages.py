@@ -16,7 +16,6 @@ from ar_wordsearch.recognition.reader import Candidate, CellReading
 from ar_wordsearch.search.solver import solve
 from ar_wordsearch.tracking.config import SessionConfig, StabilityConfig
 from ar_wordsearch.tracking.identity import IdentityConfig
-from ar_wordsearch.tracking.photometry import cell_structure
 from ar_wordsearch.video.preprocess import Settings, ink_mask
 from ar_wordsearch.video.source import FramePacket
 
@@ -31,8 +30,9 @@ from .page import (
     widened_frames,
 )
 from .state import TrackingState
-from .t4_adapters import OrientationMemo, adapt_cell_readings, adapt_grid_geometry
-from .t4_session import Detection, Reading, SessionResult, TrackingSession
+from .steady_session import SteadySession
+from .t4_adapters import adapt_cell_readings, adapt_grid_geometry
+from .t4_session import Detection, Reading, SessionResult
 from .voting import VotingConfig
 
 CELL_PX = 48
@@ -47,6 +47,7 @@ READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
 # frame, so a slow computer needs more: at 12 frames per second a moving hand reached 17 px.
 # T4 still rejects unsharp frames, and at least five readings are averaged.
 STABILITY = StabilityConfig(enter_motion_px=16.0, exit_motion_px=24.0)
+SAME_LETTERS = 0.7  # share of equal letters; different puzzles share about one in 26
 KEEP_MARGIN = 0.05  # mean score by which another letter must win to replace a chosen one
 MAX_UNREADABLE = 0.05  # share of cells that may stay unknown without blocking the puzzle
 TIE_MARGIN = 1.3  # confidence ratio; the right direction reached 1.7 on both examples
@@ -132,12 +133,15 @@ def grid_shape(grid: np.ndarray) -> tuple[int, int]:
     return grid.shape[0] // CELL_PX, grid.shape[1] // CELL_PX
 
 
-def same_page(first: np.ndarray, second: np.ndarray) -> bool:
-    """Compare rectified grids cell by cell, with the thresholds of the T4 orientation memo."""
+def letters_of(cells: np.ndarray) -> np.ndarray:
+    return np.array([[cell.char or "" for cell in row] for row in cells], "<U1")
+
+
+def same_letters(first: np.ndarray, second: np.ndarray) -> bool:
+    """Whether two readings show the same page. Bent sheets kept over 85% of their letters."""
     if first.shape != second.shape:
         return False
-    correlation, texture = cell_structure(first, second, grid_shape(first))
-    return float(((texture >= 8.0) & (correlation >= 0.85)).mean()) >= 0.95
+    return float((letters_of(first) == letters_of(second)).mean()) >= SAME_LETTERS
 
 
 def choose_direction(ranked: Sequence[Orientation]) -> Orientation | None:
@@ -158,21 +162,27 @@ class LetterReader:
     def __init__(self, words: Sequence[str]) -> None:
         self.words = tuple(dict.fromkeys(words))
         self.reader = FastReader()
-        self.memo = OrientationMemo()
+        self.reset()
+
+    def reset(self) -> None:
+        self._track: int | None = None
+        self._turns = 0
 
     def _count_exact(self, readings: np.ndarray) -> int:
         return sum(result.status == "EXACT" for result in solve(readings, self.words))
 
-    def read(self, grid: np.ndarray) -> np.ndarray | None:
-        """Matrix of T3 cell readings, or None when the text direction is unclear."""
+    def read(self, grid: np.ndarray, track: int) -> np.ndarray | None:
+        """Matrix of T3 cell readings, or None when the text direction is unclear.
+
+        The direction is chosen once for each uninterrupted track of a page.
+        """
         shape = grid_shape(grid)
         cell_px = CELL_PX * READER_SCALE
         size = shape[1] * cell_px, shape[0] * cell_px
         large = cv2.resize(grid, size, interpolation=cv2.INTER_CUBIC)
         padded, windows = centered_cells(large, shape, cell_px)
         padded = sharpen_letters(padded, cell_px)
-        turns = self.memo.lookup(grid, shape)
-        if turns is None:
+        if track != self._track:
             best = choose_direction(
                 rank_orientations(
                     self.reader, padded, self._cells(windows, shape), self._count_exact
@@ -180,9 +190,10 @@ class LetterReader:
             )
             if best is None:
                 return None
-            self.memo.remember(grid, shape, best.turns_ccw)
+            self._track, self._turns = track, best.turns_ccw
             # Search covers all directions, so letters return to tracker axes.
             return np.rot90(best.readings, -best.turns_ccw)
+        turns = self._turns
         # The image is turned upright, while every window keeps its row and column in the tracker.
         upright = [turned_window(window, padded.shape, turns) for window in windows]
         return self.reader.read(np.rot90(padded, turns), self._cells(upright, shape))
@@ -210,7 +221,6 @@ class LetterFusion:
         self.reset()
 
     def reset(self) -> None:
-        self._page: np.ndarray | None = None
         self._cells: np.ndarray | None = None
 
     @staticmethod
@@ -233,17 +243,17 @@ class LetterFusion:
         candidates = tuple(Candidate(char, totals[char]) for char in ranked[:3])
         return CellReading(candidates, max(READER_FLOOR, support))
 
-    def __call__(self, grid: np.ndarray, readings: Sequence[np.ndarray]) -> Reading:
+    def __call__(self, readings: Sequence[np.ndarray]) -> Reading:
         """Fuse matrices of cell readings in tracker axes. A new page forgets old choices."""
         shape = readings[0].shape
-        if self._page is None or not same_page(self._page, grid):
+        if self._cells is None or not same_letters(self._cells, readings[-1]):
             self._cells = np.full(shape, CellReading(), dtype=object)
         fused = np.full(shape, None, dtype=object)
         for index in np.ndindex(shape):
             known = self._cells[index]
             cell = self._cell([r[index] for r in readings], known.char or "")
             fused[index] = cell if cell.valid else known  # keep what was readable before
-        self._page, self._cells = grid.copy(), fused
+        self._cells = fused
         result = adapt_cell_readings(fused)
         unknown = result.letters == ""
         if 0 < unknown.mean() <= MAX_UNREADABLE:
@@ -303,13 +313,22 @@ def build_controller(
     )
     letters = LetterReader(words)
     fusion = LetterFusion()
+    session: SteadySession | None = None
     votes = VotingConfig().min_votes
     # The first complete vote is also the first of the confirmations for a replaced page.
     delivery = DeliveryConfig(
         minimum=max(votes, FIRST_READINGS), repeats=votes + IdentityConfig().confirmation_frames - 1
     )
-    reader = BackgroundReader(letters.read, fusion, empty_reading, same_page, executor, delivery)
-    session = TrackingSession(
+    reader = BackgroundReader(
+        letters.read,
+        fusion,
+        empty_reading,
+        same_letters,
+        executor,
+        delivery,
+        track=lambda: session.track if session else 0,
+    )
+    session = SteadySession(
         detector.detect,
         reader,
         stability=STABILITY,
@@ -322,7 +341,7 @@ def build_controller(
         reader.reset()
         refinement.reset()
         fusion.reset()
-        executor.submit(letters.memo.reset)  # the memo belongs to the worker
+        executor.submit(letters.reset)  # the direction belongs to the worker
 
     return Controller(
         detector.prepare,
