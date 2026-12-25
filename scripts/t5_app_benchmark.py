@@ -4,6 +4,9 @@ The pages are the two supplied images and a generated puzzle. Motion, noise and 
 simulated, so this is controlled evidence and not a camera recording.
 """
 
+import ar_wordsearch.one_thread  # noqa: F401  (as in the application, before NumPy)
+
+# isort: split
 import argparse
 import json
 from collections.abc import Callable
