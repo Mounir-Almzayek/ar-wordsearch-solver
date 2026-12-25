@@ -94,6 +94,7 @@ class ArRenderer:
         confirmed: bool = True,
         fps: float | None = None,
         words: Sequence[str] = (),
+        hint: str = "",
         debug: Sequence[str] = (),
     ) -> Rendered:
         """Compose overlay, mirror once, then draw the bar. The input frame is not modified.
@@ -132,5 +133,5 @@ class ArRenderer:
         if self.mirror:
             image = cv2.flip(image, 1)
         results = solution.results if current else None
-        draw_status(image, Status(state, fps, words, results, debug))
+        draw_status(image, Status(state, fps, words, results, hint, debug))
         return Rendered(image, reason, pose)

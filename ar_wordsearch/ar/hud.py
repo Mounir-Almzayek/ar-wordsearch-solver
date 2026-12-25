@@ -12,6 +12,7 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 TEXT: Color = (240, 240, 240)
 PENDING: Color = (200, 200, 200)
 MISSING: Color = (130, 130, 130)
+HINT: Color = (110, 235, 255)
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class Status:
     fps: float | None = None
     words: Sequence[str] = ()
     results: Sequence[Result] | None = None
+    hint: str = ""
     debug: Sequence[str] = ()
 
 
@@ -76,7 +78,8 @@ def draw_status(image: np.ndarray, status: Status) -> int:
             x, row = pad, row + 1
         places.append((item, label, x, row))
         x += size + pad
-    first_debug = row + 1 if items else 1
+    hint_row = row + 1 if items else 1
+    first_debug = hint_row + bool(status.hint)
     bar = min(height, pad + line * (first_debug + len(status.debug)))
     image[:bar] = cv2.convertScaleAbs(image[:bar], alpha=0.3)
 
@@ -96,6 +99,9 @@ def draw_status(image: np.ndarray, status: Status) -> int:
         if item.status == "NOT_FOUND":
             end = start + measure(label)
             cv2.line(image, (start, middle), (end, middle), item.color, thick, cv2.LINE_AA)
+    if status.hint:
+        place = pad, base(hint_row)
+        cv2.putText(image, status.hint, place, FONT, scale, HINT, thick, cv2.LINE_AA)
     for i, text in enumerate(status.debug):
         y = base(first_debug + i)
         cv2.putText(image, text, (pad, y), FONT, scale * 0.8, PENDING, thick, cv2.LINE_AA)

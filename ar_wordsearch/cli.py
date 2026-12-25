@@ -8,16 +8,17 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 
 import cv2
 
 from ar_wordsearch.metrics.timing import FrameRates
-from ar_wordsearch.pipeline.controller import Controller, FrameMetrics
+from ar_wordsearch.pipeline.controller import MAX_FRAME, Controller, FrameMetrics
 from ar_wordsearch.search.solver import load_words
 from ar_wordsearch.video.source import FramePacket, VideoSource
 
 TITLE = "AR Word Search | p pause   r reset   d debug   m mirror   s snapshot   q quit"
+FILE_RATE = 30.0
 BACKENDS = {"any": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF, "v4l2": cv2.CAP_V4L2}
 
 
@@ -37,14 +38,40 @@ def parse_source(value: str) -> int | str:
     return int(value) if value.isdecimal() else value
 
 
-def packets(source: VideoSource, hold_s: float) -> Iterator[FramePacket]:
-    """Read until the end. Still images are repeated, since tracking needs several frames."""
+def request_720p(source: VideoSource) -> None:
+    """Many webcams deliver 720p only as MJPG, and fall back to 640x480 when it is not asked."""
+    capture = source.capture
+    if not source.camera or capture is None:
+        return
+    if capture.get(cv2.CAP_PROP_FRAME_WIDTH) >= MAX_FRAME[0]:
+        return
+    capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    capture.set(cv2.CAP_PROP_FRAME_WIDTH, MAX_FRAME[0])
+    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, MAX_FRAME[1])
+
+
+def packets(source: VideoSource, hold_s: float, rate: float = 0.0) -> Iterator[FramePacket]:
+    """Read until the end. Still images are repeated, since tracking needs several frames.
+
+    rate limits files to that many frames per second. Without a limit the video loop
+    would compete with the background reader for processor time.
+    """
     count = 0
+    due = perf_counter()
+
+    def wait() -> None:
+        nonlocal due
+        if rate and not source.camera:
+            sleep(max(0.0, due - perf_counter()))
+            due = max(due, perf_counter()) + 1 / rate
+
     while (packet := source.read()) is not None:
         start = perf_counter()
+        wait()
         yield FramePacket(count, packet.timestamp, packet.bgr)
         count += 1
         while source.files is not None and perf_counter() - start < hold_s:
+            wait()
             yield FramePacket(count, perf_counter(), packet.bgr)
             count += 1
 
@@ -135,7 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mirror", action="store_true", help="flip the displayed video")
     parser.add_argument("--debug", action="store_true", help="show outline, timings and mask")
     parser.add_argument("--backend", choices=BACKENDS, default="any", help="camera driver")
-    parser.add_argument("--threshold", choices=("otsu", "adaptive"), default="otsu")
+    parser.add_argument("--threshold", choices=("auto", "otsu", "adaptive"), default="auto")
     parser.add_argument("--hold", type=float, default=8.0, help="seconds per image in a folder")
     parser.add_argument("--headless", action="store_true", help="measure without a window")
     parser.add_argument("--limit", type=int, help="stop after this many frames")
@@ -164,6 +191,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         words = load_words(args.words)
         source = VideoSource(args.source, BACKENDS[args.backend])
+        request_720p(source)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     path = args.output / f"frames_{datetime.now():%Y%m%d_%H%M%S_%f}.csv"
@@ -173,7 +201,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         controller.debug = args.debug
         summary = run(
             controller,
-            packets(source, args.hold),
+            packets(source, args.hold, 0.0 if args.headless else FILE_RATE),
             path,
             args.snapshots,
             headless=args.headless,
