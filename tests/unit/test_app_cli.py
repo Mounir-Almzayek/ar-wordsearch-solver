@@ -92,6 +92,60 @@ def test_images_are_held_but_video_is_not(tmp_path, monkeypatch):
     assert len(list(cli.packets(video, hold_s=2))) == 3
 
 
+class FakeCamera:
+    """Like many webcams: 720p exists only as MJPG."""
+
+    def __init__(self, width, mjpg=True):
+        self.size, self.supported, self.format, self.calls = width, mjpg, None, 0
+
+    def get(self, prop):
+        return self.size
+
+    def set(self, prop, value):
+        self.calls += 1
+        if prop == cv2.CAP_PROP_FOURCC:
+            self.format = int(value)
+        elif prop == cv2.CAP_PROP_FRAME_WIDTH and self.supported:
+            if self.format == cv2.VideoWriter_fourcc(*"MJPG"):
+                self.size = value
+
+
+def test_small_camera_images_are_requested_again_as_mjpg():
+    camera = FakeCamera(640)
+    cli.request_720p(SimpleNamespace(camera=True, capture=camera))
+    assert camera.size == 1280
+    good = FakeCamera(1280)
+    cli.request_720p(SimpleNamespace(camera=True, capture=good))
+    cli.request_720p(SimpleNamespace(camera=False, capture=good))
+    cli.request_720p(SimpleNamespace(camera=False, capture=None))
+    assert good.calls == 0
+    old = FakeCamera(640, mjpg=False)
+    cli.request_720p(SimpleNamespace(camera=True, capture=old))
+    assert old.size == 640
+
+
+def test_files_are_shown_at_a_steady_rate(tmp_path, monkeypatch):
+    clock = [0.0]
+
+    def pause(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(cli, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(cli, "sleep", pause)
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((20, 20, 3), np.uint8))
+    source = VideoSource(tmp_path)
+    times = [clock[0] for _ in cli.packets(source, hold_s=1, rate=10)]
+    assert 9 <= len(times) <= 12 and np.allclose(np.diff(times), 0.1)
+    # A slow computer is not asked to catch up afterwards.
+    late = cli.packets(
+        SimpleNamespace(files=None, camera=False, read=iter([*stream(5)]).__next__), 1, 10
+    )
+    next(late)
+    clock[0] += 5
+    marks = [clock[0] for _ in zip(range(3), late)]
+    assert np.diff(marks).min() > 0.05
+
+
 def test_source_is_a_camera_number_or_a_path():
     parse = cli.build_parser().parse_args
     assert parse([]).source == 0 and parse(["--source", "2"]).source == 2

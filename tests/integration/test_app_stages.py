@@ -100,9 +100,48 @@ def test_blank_and_foreign_frames_never_get_an_overlay():
 
 
 def test_detector_requires_the_prepared_frame():
-    detector = stages.GridDetector(stages.Settings(width=stages.DETECTION_WIDTH))
+    detector = stages.GridDetector()
     with pytest.raises(ValueError):
         detector.detect(np.zeros((720, 1280), np.uint8))
+
+
+def against_a_window():
+    """The page is much darker than the light behind it."""
+    frame, _ = photograph(CASES[0])
+    page = (frame != 170).any(axis=2)
+    dark = np.full_like(frame, 130)
+    dark[:430, 760:1230] = 250
+    dark[page] = (frame[page] * 0.42).astype(np.uint8)
+    return dark
+
+
+def test_search_switches_the_threshold_for_a_page_against_the_light():
+    frame = FramePacket(0, 0, against_a_window())
+    for method, found in (("otsu", False), ("adaptive", True)):
+        detector = stages.GridDetector(method)
+        assert (detector.detect(detector.prepare(frame)) is not None) == found
+    detector = stages.GridDetector()
+    gray = detector.prepare(frame)
+    assert detector.detect(gray) is None
+    assert detector.detect(gray).shape == (10, 10)
+
+
+def test_tracked_pages_never_use_the_adaptive_threshold():
+    detector = stages.GridDetector(searching=lambda: False)
+    gray = detector.prepare(FramePacket(0, 0, against_a_window()))
+    assert [detector.detect(gray) for _ in range(3)] == [None] * 3
+
+
+def test_page_held_by_a_shaking_hand_is_solved():
+    frame, _ = photograph(CASES[0])
+    controller = stages.build_controller(WORDS, Inline())
+    for i in range(30):
+        shift = np.float32([[1, 0, 4 * (-1) ** i], [0, 1, 0]])  # 8 px between frames
+        moved = cv2.warpAffine(frame, shift, (1280, 720), borderValue=(170,) * 3)
+        step = controller.step(FramePacket(i, i / 30, moved))
+        if step.metrics.overlay == "drawn":
+            break
+    assert step.metrics.overlay == "drawn"
 
 
 def directions(*values):
