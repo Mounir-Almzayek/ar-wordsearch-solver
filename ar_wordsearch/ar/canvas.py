@@ -19,7 +19,7 @@ PALETTE: tuple[Color, ...] = (
     (220, 200, 0),
     (0, 215, 255),
     (180, 105, 255),
-    (170, 90, 90),
+    (240, 130, 150),
     (90, 200, 170),
 )
 _SHIFT = 4  # fractional bits of OpenCV drawing coordinates

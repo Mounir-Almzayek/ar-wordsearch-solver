@@ -9,10 +9,11 @@ import cv2
 import numpy as np
 
 from ar_wordsearch.ar.renderer import ArRenderer, Solution
-from ar_wordsearch.search.solver import solve
+from ar_wordsearch.search.solver import WordResult, solve
 from ar_wordsearch.video.source import FramePacket
 
 MAX_FRAME = (1280, 720)
+SMALL_CELL_PX = 24  # 73% of the letters were right at 17 px and 95% at 29 px
 
 
 @dataclass(frozen=True)
@@ -53,19 +54,26 @@ def fit_frame(bgr: np.ndarray) -> np.ndarray:
 
 
 def advice(result: Any) -> str:
-    """Tell the user what the tracking session is waiting for. Empty while it tracks."""
-    state = result.state.value
-    if state == "TRACK":
-        return ""
+    """Tell the user what the tracking session is waiting for, or how to improve the result."""
+    small = result.clarity is not None and 0 < result.clarity.min_cell_px < SMALL_CELL_PX
+    if result.state.value == "TRACK":
+        return "Letters are small: move the page closer" if small else ""
     if result.stability is None or result.clarity is None:
         return "Show the whole black frame around the letters"
     if not result.clarity.full_grid_visible:
         return "Keep all four corners of the grid in view"
     if not result.stability.stable:
         return "Hold the page still, or put it on a stand"
+    if small:
+        return "Letters are small: move the page closer"
     if not result.clarity.plausible.all():
         return "Some letters are unclear: move closer, avoid glare and shadows"
     return "Reading the letters, please wait"
+
+
+def quality(results: Sequence[WordResult]) -> tuple[int, int]:
+    """More words are better, then more words without doubt."""
+    return sum(bool(r.hits) for r in results), sum(r.status == "EXACT" for r in results)
 
 
 def annotate(frame: np.ndarray, result: Any, shape: tuple[int, int] | None) -> np.ndarray:
@@ -93,6 +101,7 @@ class Controller:
 
     prepare turns a frame into the full grayscale image used by the session.
     session follows the step/reset interface and result fields of the T4 TrackingSession.
+    refine may return better cell readings of the page that is already solved, or None.
     """
 
     def __init__(
@@ -104,6 +113,7 @@ class Controller:
         *,
         cell_px: int,
         low_confidence: float | None = None,
+        refine: Callable[[np.ndarray, Any], np.ndarray | None] = lambda gray, result: None,
         on_reset: Callable[[], None] = lambda: None,
     ) -> None:
         self.prepare = prepare
@@ -114,6 +124,7 @@ class Controller:
         self.low_confidence = low_confidence
         self.debug = False
         self.searches = 0
+        self._refine = refine
         self._on_reset = on_reset
         self._notes: tuple[str, ...] = ()
 
@@ -122,6 +133,22 @@ class Controller:
         self.session.reset()
         self.renderer.reset()
         self._on_reset()
+
+    def _better_readings(self, gray: np.ndarray, result: Any) -> np.ndarray | None:
+        solution = self.renderer.solution
+        if solution is None or solution.token != result.version or not result.overlay_allowed:
+            return None
+        if all(r.status == "EXACT" for r in solution.results):
+            return None
+        return self._refine(gray, result)
+
+    def _search(self, letters: Sequence, token: Any, only_better: bool = False) -> None:
+        found = solve(letters, self.words, low_confidence=self.low_confidence)
+        self.searches += 1
+        if only_better and quality(found) <= quality(self.renderer.solution.results):
+            return
+        shape = len(letters), len(letters[0])
+        self.renderer.set_solution(Solution(token, shape, self.cell_px, found))
 
     def step(self, packet: FramePacket, fps: float | None = None) -> Step:
         """Process one packet. Frame ids and timestamps must increase."""
@@ -136,11 +163,10 @@ class Controller:
         if result.matrix_to_search is not None:
             # Candidates allow tolerant search. Letters alone allow exact search only.
             evidence = result.search_evidence
-            letters = result.matrix_to_search if evidence is None else evidence
-            found = solve(letters, self.words, low_confidence=self.low_confidence)
-            shape = len(letters), len(letters[0])
-            self.renderer.set_solution(Solution(result.version, shape, self.cell_px, found))
-            self.searches += 1
+            self._search(result.matrix_to_search if evidence is None else evidence, result.version)
+            search_ms = (perf_counter() - tracked) * 1000
+        elif (evidence := self._better_readings(gray, result)) is not None:
+            self._search(evidence, result.version, only_better=True)
             search_ms = (perf_counter() - tracked) * 1000
         searched = perf_counter()
         solution = self.renderer.solution
