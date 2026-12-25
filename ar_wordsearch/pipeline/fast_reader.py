@@ -3,6 +3,7 @@
 import cv2
 import numpy as np
 
+from ar_wordsearch.one_thread import ACTIVE as ONE_THREAD
 from ar_wordsearch.recognition.reader import Reader
 
 
@@ -17,9 +18,10 @@ def _normalized(images: np.ndarray) -> np.ndarray:
 def _dot_products(first: np.ndarray, second: np.ndarray) -> np.ndarray:
     """first @ second.T on the calling thread.
 
-    The @ operator of NumPy may split even small products over several threads. Next to the
-    video loop those threads waited for each other and made reading several times slower.
+    NumPy is faster, but only when it was limited to one thread. OpenCV always uses one here.
     """
+    if ONE_THREAD:
+        return first @ second.T
     return cv2.gemm(first, second, 1, None, 0, flags=cv2.GEMM_2_T)
 
 
