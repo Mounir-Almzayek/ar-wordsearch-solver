@@ -46,4 +46,6 @@
 
 | 2026-12-26 | Integration / maintainer | T1/T5 input orientation follow-up | ChatGPT verified the original candidate on Windows and added an explicit CLI input-mirror correction separate from display mirroring, with two CLI regressions and an end-to-end source/geometry test. | Candidate only; no automatic reflection guess, no runtime dependency change, no teammate branch changes. | Windows original 287 passed; live 720p capture about 9–10 FPS (below target); Linux updated suite 290 passed, Ruff and compile passed. Mirrored physical camera and final acceptance remain pending. |
 
+| 2026-12-26 | Integration / maintainer | Windows camera re-test | ChatGPT ran the updated candidate with the user's authorization on the Windows laptop, measured temporary camera modes and a stationary printed-page test. | No persistent camera changes, private footage, or source changes. | 290 Windows tests passed; three DirectShow settings about 10 FPS capture, MSMF timeout; 109/134 overlay frames in the stationary test, seven EXACT statuses, independent truth and 15 FPS acceptance outstanding. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.
