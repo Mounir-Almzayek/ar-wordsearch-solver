@@ -5,6 +5,8 @@ Real-time augmented reality word search solver using classical computer vision (
 University of Damascus — Computer Vision course project. **Status: unified integration candidate; final physical-camera and team acceptance remain pending.**
 
 ## Start here
+- [Project documentation and folder index](docs/README.md)
+- [Camera setup and phone-camera options](docs/camera_setup.md)
 - [Official assignment PDF](docs/assignment/CV_Final_Project_AR_WordSearch_Description.pdf)
 - [Reference examples](data/examples/) and [verified manifest](docs/reference_manifest.md)
 - [Engineering plan in Notion](https://app.notion.com/p/43471da3367981bf9c76d0cc2e5669d9) (requires separate access)
