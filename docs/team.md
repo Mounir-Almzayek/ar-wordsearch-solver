@@ -1,6 +1,6 @@
 # Team assignments
 
-All five issues are open and intentionally unassigned until team members join. Do not start implementation on behalf of another member.
+The five core workstreams are integrated in main. Consult the linked issues for the current review and acceptance status; the table records the original responsibility boundaries.
 
 | Member | GitHub issue |
 | --- | --- |

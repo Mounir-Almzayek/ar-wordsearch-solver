@@ -1,22 +1,23 @@
 # Repository structure
 
-The detailed design is maintained in [Notion](https://app.notion.com/p/43471da3367981bf9c76d0cc2e5669d9). This document records directory ownership only. No algorithm, data contract, or runtime is implemented yet.
+The five stages are integrated in the main application. The original course assignment and the team design history remain in their original locations.
 
-| Area | Intended responsibility |
+| Area | Responsibility |
 | --- | --- |
-| ar_wordsearch/video/ | T1 video sources, preprocessing, quality |
-| ar_wordsearch/grid/ | T2 detection, geometry, dimensions, cells |
-| ar_wordsearch/recognition/ | T3 glyphs, templates, matching, orientation |
+| ar_wordsearch/video/ | T1 video sources, preprocessing and quality |
+| ar_wordsearch/grid/ | T2 detection, perspective, dimensions and cells |
+| ar_wordsearch/recognition/ | T3 glyphs, templates and orientation; Arabic B1 under arabic/ |
 | ar_wordsearch/search/ | Word loading, exact and tolerant search |
 | ar_wordsearch/tracking/ | T4 optical flow, pose, occlusion, identity |
-| ar_wordsearch/pipeline/ | Shared orchestration, state and cache |
-| ar_wordsearch/ar/ | T5 canvas, projection, HUD |
+| ar_wordsearch/pipeline/ | Shared orchestration, state, reading and cache |
+| ar_wordsearch/ar/ | T5 canvas, projection and HUD |
 | ar_wordsearch/metrics/ | Timing and evaluation |
-| assets/templates/ | Generated glyphs and font manifest |
-| data/ | Source examples, captures, ground truth |
-| scripts/ | Future development and evaluation utilities |
-| tests/ | Fixtures, unit, integration and regression tests |
-| results/ | Generated measurements, not committed by default |
-| optional_t6/ | Optional separate NumPy tasks |
+| assets/templates/ | English and Arabic templates with font attribution |
+| data/ | Original examples, word lists and local captures |
+| scripts/ | Development, diagnostics and reproducible evaluation |
+| tests/ | Fixtures and automated verification |
+| docs/ | Specifications, stage guides, verified evidence and report placeholders |
+| results/ | Local generated measurements and submission copies (ignored by Git) |
+| optional_t6/ | Reserved optional extension |
 
-Shared top-level files such as contracts.py, config.py, cli.py and __main__.py are reserved for later team implementation. Empty directories are tracked via markers; no fake implementations are included.
+The application entry point is `python -m ar_wordsearch`; CLI wiring lives in `cli.py` and `pipeline/stages.py`. See [the project index](README.md) for stage-specific commands and output locations. Do not move template/data folders or the original assignment files without checking their callers and manifest.
