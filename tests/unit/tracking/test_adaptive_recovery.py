@@ -7,7 +7,7 @@ from ar_wordsearch.tracking.config import StabilityConfig
 from ar_wordsearch.tracking.models import Correspondences
 from ar_wordsearch.tracking.optical_flow import OpticalFlowTracker
 from ar_wordsearch.tracking.stability import StabilityGate
-from scripts.benchmark_tracking import make_frame, make_grid
+from scripts.t4.benchmark_tracking import make_frame, make_grid
 
 
 def test_slow_capture_motion_is_measured_per_second():

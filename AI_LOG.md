@@ -52,4 +52,6 @@
 
 | 2026-12-26 | T4 / maintainer | Adaptive recovery | ChatGPT added conservative point renewal, bounded timestamp-aware motion, same-frame detector retry, content/reader invalidation on interrupted tracking, and tests. | Rejected wider motion tolerance when it regressed hand-jitter and word results; retained old identity and geometry safety checks. | 306 Windows tests passed; controlled 855-frame comparison and raw evidence in docs/tracking/experiments.md. Physical-camera validation not claimed. |
 
+| 2026-12-26 | Maintainer | Repository layout | ChatGPT grouped stage scripts, stage documentation and unit tests into responsibility folders; removed 13 redundant T2 import wrappers and 11 empty directory markers, moved recognition experiment helpers out of runtime modules and updated callers, relative paths and guides. | No algorithm changes, data movement, evidence deletion or runtime entry point changes; preserved original references and historical log. | 306 tests passed before cleanup and again after moving the evaluation helpers; final verification recorded in the layout pull request. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.

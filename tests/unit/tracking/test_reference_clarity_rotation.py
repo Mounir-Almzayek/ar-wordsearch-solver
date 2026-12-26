@@ -6,7 +6,7 @@ import pytest
 
 from ar_wordsearch.tracking.clarity import ClearGridGate
 from ar_wordsearch.tracking.optical_flow import OpticalFlowTracker
-from scripts.reference_tracking_validation import REFERENCES, SIZE, corners_at, load_reference
+from scripts.t4.reference_tracking_validation import REFERENCES, SIZE, corners_at, load_reference
 
 
 @pytest.mark.parametrize("reference", REFERENCES, ids=["example1", "example2"])

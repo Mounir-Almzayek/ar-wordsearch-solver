@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
-from ar_wordsearch.recognition.evaluate import sample
-from ar_wordsearch.recognition.orientation_report import evaluate_grid
 from ar_wordsearch.recognition.reader import Reader
+from scripts.t3.evaluate import sample
+from scripts.t3.orientation_report import evaluate_grid
 
 
 @pytest.mark.parametrize("turn", range(4))

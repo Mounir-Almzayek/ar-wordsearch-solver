@@ -8,9 +8,9 @@ import pytest
 
 from ar_wordsearch.alphabet import ARABIC
 from ar_wordsearch.pipeline import stages
-from ar_wordsearch.recognition.arabic.preview import ROOT
 from ar_wordsearch.search.solver import solve
 from ar_wordsearch.video.source import FramePacket
+from scripts.b1.preview import ROOT
 
 
 class Inline:

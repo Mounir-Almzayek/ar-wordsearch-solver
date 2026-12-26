@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ar_wordsearch.recognition.reader import Reader, Settings
-from ar_wordsearch.recognition.word_report import load_words, read_example, report, search
+from scripts.t3.word_report import load_words, read_example, report, search
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = json.loads((ROOT / "tests/fixtures/t3_annotations.json").read_text(encoding="utf-8"))

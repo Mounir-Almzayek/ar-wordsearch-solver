@@ -1,4 +1,4 @@
-"""Application stages with the real T1–T4 code. Skipped until those branches are merged."""
+"""Application stages using the integrated T1–T4 implementation."""
 
 import json
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -8,18 +8,13 @@ import cv2
 import numpy as np
 import pytest
 
-for module in ("recognition.reader", "pipeline.t4_session"):
-    pytest.importorskip(f"ar_wordsearch.{module}", reason="needs the T3 and T4 branches")
-if not Path("scripts/t2/t2_pipeline.py").is_file():
-    pytest.skip("needs the T2 branch", allow_module_level=True)
-
-from ar_wordsearch import cli  # noqa: E402
-from ar_wordsearch.ar.canvas import cell_center  # noqa: E402
-from ar_wordsearch.pipeline import fast_reader, stages  # noqa: E402
-from ar_wordsearch.recognition.orientation import Orientation  # noqa: E402
-from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader  # noqa: E402
-from ar_wordsearch.search.solver import load_words, solve  # noqa: E402
-from ar_wordsearch.video.source import FramePacket  # noqa: E402
+from ar_wordsearch import cli
+from ar_wordsearch.ar.canvas import cell_center
+from ar_wordsearch.pipeline import fast_reader, stages
+from ar_wordsearch.recognition.orientation import Orientation
+from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader
+from ar_wordsearch.search.solver import load_words, solve
+from ar_wordsearch.video.source import FramePacket
 
 CASES = json.loads(Path("tests/fixtures/t3_annotations.json").read_text(encoding="utf-8"))
 WORDS = load_words("data/examples/words.txt")
