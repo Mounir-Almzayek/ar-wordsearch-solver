@@ -2,7 +2,7 @@
 
 Real-time augmented reality word search solver using classical computer vision (Python, OpenCV, NumPy).
 
-University of Damascus — Computer Vision course project. **Status: scaffolding only; T1–T5 are not implemented.**
+University of Damascus — Computer Vision course project. **Status: unified integration candidate; final physical-camera and team acceptance remain pending.**
 
 ## Start here
 - [Official assignment PDF](docs/assignment/CV_Final_Project_AR_WordSearch_Description.pdf)
@@ -10,6 +10,13 @@ University of Damascus — Computer Vision course project. **Status: scaffolding
 - [Engineering plan in Notion](https://app.notion.com/p/43471da3367981bf9c76d0cc2e5669d9) (requires separate access)
 - [Team assignments](docs/team.md) and [GitHub issues](https://github.com/Mounir-Almzayek/ar-wordsearch-solver/issues)
 - [Contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md)
+
+## Run
+On the unified integration candidate:
+```bash
+python -m ar_wordsearch --source 0 --words data/words.txt
+```
+See [the application guide](docs/t5.md) for options, keys, measurements and known problems.
 
 ## Architecture
 ```text
@@ -26,4 +33,4 @@ Use Python 3.11 for team development. See [coding standards](docs/coding_standar
 ## Constraints
 Classical CV only; no trained ML/DL, OCR engines or ready-made grid recognition. Target 720p, median ≥15 FPS. Record AI assistance in AI_LOG.md. Do not use solution images as runtime inputs.
 
-The app entry point, algorithms, student tests and actual performance results are intentionally not implemented yet.
+The integration candidate uses OpenCV with one worker thread by default (override with `--opencv-threads`). See [integration verification](docs/integration-verification.md) for controlled results and outstanding physical-camera acceptance.
