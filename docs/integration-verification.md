@@ -19,3 +19,8 @@ Python 3.12.16; OpenCV headless 5.1.0; NumPy 2.5.5; Linux cloud CPU. Original so
 ## Remaining final acceptance
 
 Physical 720p webcam validation on a newly printed puzzle, independent word/path accuracy and timing, static detection ratio, real occlusion/reacquisition, continuous 2–4 minute live demo and final 3–5 page report. Existing team's camera results are historical, not proof for this candidate. No student approval is implied. Do not mark the original task issues complete until verified.
+
+## Windows camera and input orientation follow-up
+
+- On the original integrated commit `e23cf8e`, Windows Python 3.12.10 / OpenCV 5.0.0 passed all 287 tests. The built-in camera delivered valid 1280×720 DirectShow frames. A 45-second interactive session processed 416 unique frames at a median about 10 FPS; capture was about 9.33 FPS, below 15. The overlay was drawn in 46 frames. Seven words were reported EXACT, one UNCERTAIN and one NOT_FOUND; these are application statuses, not independently validated correctness. No private camera frames were retained. A separate MJPG 720p probe requested 30 FPS but measured about 10.34 FPS. Other capture modes and lighting remain unverified.
+- `--input-mirrored` now explicitly normalizes a reflected camera or video before detection, recognition, tracking and projection. Default input remains unchanged; `--mirror` still affects display only. Do not automatically flip ordinary sources or assume all front-camera drivers mirror input. Two CLI regressions and an end-to-end reflected-image test passed, including expected word presence and projected path error below five pixels. Linux full suite: 290 passed, no skips; Ruff and compilation passed. Physical mirrored-source validation and 15 FPS live acceptance remain pending.

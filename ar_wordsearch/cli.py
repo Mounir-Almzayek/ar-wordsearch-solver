@@ -104,12 +104,17 @@ class NewestFrame:
 
 
 def packets(
-    source: VideoSource | NewestFrame, hold_s: float, rate: float = 0.0
+    source: VideoSource | NewestFrame,
+    hold_s: float,
+    rate: float = 0.0,
+    *,
+    input_mirrored: bool = False,
 ) -> Iterator[FramePacket]:
     """Read until the end. Still images are repeated, since tracking needs several frames.
 
     rate limits files to that many frames per second. Without a limit the video loop
-    would compete with the background reader for processor time.
+    would compete with the background reader for processor time. Explicit input mirroring
+    corrects reflected source pixels before the controller; display mirroring stays independent.
     """
     count = 0
     due = perf_counter()
@@ -123,16 +128,17 @@ def packets(
     while (packet := source.read()) is not None:
         start = perf_counter()
         wait()
-        yield FramePacket(count, packet.timestamp, packet.bgr)
+        frame = cv2.flip(packet.bgr, 1) if input_mirrored else packet.bgr
+        yield FramePacket(count, packet.timestamp, frame)
         count += 1
         while source.files is not None and perf_counter() - start < hold_s:
             wait()
-            yield FramePacket(count, perf_counter(), packet.bgr)
+            yield FramePacket(count, perf_counter(), frame)
             count += 1
 
 
 def save_snapshot(packet: FramePacket, folder: Path) -> Path:
-    """Save the raw frame, without any drawing."""
+    """Save the input-normalized frame, without any drawing."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"app_{datetime.now():%Y%m%d_%H%M%S_%f}.png"
     if not cv2.imwrite(str(path), packet.bgr):
@@ -215,6 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--words", type=Path, default=Path("data/words.txt"), help="text file with 5 to 10 words"
     )
     parser.add_argument("--mirror", action="store_true", help="flip the displayed video")
+    parser.add_argument(
+        "--input-mirrored",
+        action="store_true",
+        help="correct an already horizontally mirrored camera or video before recognition",
+    )
     parser.add_argument("--debug", action="store_true", help="show outline, timings and mask")
     parser.add_argument("--backend", choices=BACKENDS, default="any", help="camera driver")
     parser.add_argument("--threshold", choices=("auto", "otsu", "adaptive"), default="auto")
@@ -262,7 +273,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         controller.debug = args.debug
         summary = run(
             controller,
-            packets(source, args.hold, 0.0 if args.headless else FILE_RATE),
+            packets(
+                source,
+                args.hold,
+                0.0 if args.headless else FILE_RATE,
+                input_mirrored=args.input_mirrored,
+            ),
             path,
             args.snapshots,
             headless=args.headless,

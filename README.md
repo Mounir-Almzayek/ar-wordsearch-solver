@@ -16,6 +16,8 @@ On the unified integration candidate:
 ```bash
 python -m ar_wordsearch --source 0 --words data/words.txt
 ```
+For a source that already supplies reversed text, add `--input-mirrored`; `--mirror` (`m`) independently flips only the display.
+
 See [the application guide](docs/t5.md) for options, keys, measurements and known problems.
 
 ## Architecture

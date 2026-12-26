@@ -266,3 +266,47 @@ def test_disconnected_camera_ends_with_a_message(monkeypatch, tmp_path, capsys):
     with pytest.raises(SystemExit) as stop:
         cli.main(["--headless", "--source", str(tmp_path), "--output", str(tmp_path)])
     assert stop.value.code == 1 and "Camera read failed" in capsys.readouterr().err
+
+
+def test_input_mirror_corrects_pixels_without_changing_original_or_display():
+    frame = np.zeros((16, 24, 3), np.uint8)
+    frame[3:9, 2:6] = (10, 80, 200)
+    mirrored = cv2.flip(frame, 1)
+    original = mirrored.copy()
+    source = SimpleNamespace(
+        files=None, camera=True, read=iter([FramePacket(17, 1.25, mirrored), None]).__next__
+    )
+    (packet,) = cli.packets(source, hold_s=1, input_mirrored=True)
+    assert np.array_equal(packet.bgr, frame)
+    assert packet.timestamp == 1.25
+    assert np.array_equal(mirrored, original)
+    args = cli.build_parser().parse_args(["--input-mirrored"])
+    assert args.input_mirrored and not args.mirror
+
+
+def test_input_mirror_is_forwarded_to_real_video_loop(tmp_path, monkeypatch):
+    frame = np.zeros((30, 50, 3), np.uint8)
+    frame[:, :8] = (90, 150, 200)
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    cv2.imwrite(str(folder / "a.png"), cv2.flip(frame, 1))
+
+    class PixelController(FakeController):
+        def step(self, packet, fps):
+            assert np.array_equal(packet.bgr, frame)
+            assert not self.renderer.mirror
+            return super().step(packet, fps)
+
+    monkeypatch.setattr(cli, "load_builder", lambda: lambda *a, **k: PixelController())
+    cli.main(
+        [
+            "--headless",
+            "--source",
+            str(folder),
+            "--input-mirrored",
+            "--limit",
+            "2",
+            "--output",
+            str(tmp_path / "results"),
+        ]
+    )

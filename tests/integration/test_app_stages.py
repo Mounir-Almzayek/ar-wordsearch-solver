@@ -350,3 +350,34 @@ def test_command_line_processes_an_image_folder(tmp_path):
     )
     (path,) = tmp_path.iterdir()
     assert len(path.read_text().splitlines()) == 13
+
+
+def test_reflected_camera_input_recovers_words_and_geometry():
+    frame, corners = photograph(CASES[0])
+    mirrored = cv2.flip(frame, 1)
+    source = type("Source", (), {"files": None, "camera": True})()
+    source.read = iter([FramePacket(i, i / 30, mirrored) for i in range(20)] + [None]).__next__
+    controller = stages.build_controller(WORDS, Inline())
+    for packet in cli.packets(source, hold_s=1, input_mirrored=True):
+        step = controller.step(packet)
+        if step.metrics.overlay == "drawn":
+            break
+    assert step.metrics.overlay == "drawn"
+    truth = {r.word: r for r in solve(CASES[0]["labels"], WORDS)}
+    n = len(CASES[0]["labels"])
+    transform = cv2.getPerspectiveTransform(
+        np.float32([[0, 0], [n, 0], [n, n], [0, n]]), corners.astype(np.float32)
+    )
+    solution = controller.renderer.solution
+    for result in solution.results:
+        assert bool(result.hits) == bool(truth[result.word].hits)
+        expected = [
+            cv2.perspectiveTransform(
+                np.array([[(c + 0.5, r + 0.5) for r, c in hit.path]]), transform
+            )
+            for hit in truth[result.word].hits
+        ]
+        for hit in result.hits:
+            cells = np.array([[cell_center(r, c, solution.cell_px) for r, c in hit.path]])
+            drawn = cv2.perspectiveTransform(cells, step.h_g2f)
+            assert min(np.abs(drawn - path).max() for path in expected) < 5
