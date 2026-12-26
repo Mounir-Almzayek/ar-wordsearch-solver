@@ -7,7 +7,7 @@ Each original Google Fonts TTF was rasterized offline with Pillow 12.0.0 and Fre
 
 ## Detached component review
 
-Run `python -m ar_wordsearch.recognition.arabic.preview` from the checkout. Generated masks and audit.csv go under results/arabic. The bodies and dots masks have white foreground on black in the input coordinates. Overlay colors are blue for the body and orange for detached marks.
+Run `python -m scripts.b1.preview` from the checkout. Generated masks and audit.csv go under results/arabic. The bodies and dots masks have white foreground on black in the input coordinates. Overlay colors are blue for the body and orange for detached marks.
 
 Otsu and eight-connected components isolate the largest interior shape. Ignore tiny specks. Keep concave inner marks such as the small kaf shape with the body, using a solidity threshold of 0.78. This is a heuristic tuned on clean glyphs. The number of detached components is not a count of linguistic dots.
 

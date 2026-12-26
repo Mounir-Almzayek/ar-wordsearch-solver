@@ -2,10 +2,11 @@
 
 Real-time augmented reality word search solver using classical computer vision (Python, OpenCV, NumPy).
 
-University of Damascus — Computer Vision course project. **Status: unified integration candidate; final physical-camera and team acceptance remain pending.**
+University of Damascus — Computer Vision course project. **Status: integrated application on main; known-example phone-camera checks passed, full physical acceptance remains separate.**
 
 ## Start here
 - [Project documentation and folder index](docs/README.md)
+- [Development scripts by stage](scripts/README.md) and [test layout](tests/README.md)
 - [Camera setup and phone-camera options](docs/camera_setup.md)
 - [Official assignment PDF](docs/assignment/CV_Final_Project_AR_WordSearch_Description.pdf)
 - [Reference examples](data/examples/) and [verified manifest](docs/reference_manifest.md)
@@ -14,15 +15,15 @@ University of Damascus — Computer Vision course project. **Status: unified int
 - [Contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md)
 
 ## Run
-On the unified integration candidate:
+From the repository root:
 ```bash
 python -m ar_wordsearch --source 0 --words data/words.txt
 ```
 For a source that already supplies reversed text, add `--input-mirrored`; `--mirror` (`m`) independently flips only the display.
 
-For Arabic isolated-letter puzzles, use `--words data/words_ar.txt`. See [B1 Arabic support](docs/b1.md) for a printable demo, measurements and limitations.
+For Arabic isolated-letter puzzles, use `--words data/words_ar.txt`. See [B1 Arabic support](docs/stages/b1/b1.md) for a printable demo, measurements and limitations.
 
-See [the application guide](docs/t5.md) for options, keys, measurements and known problems.
+See [the application guide](docs/stages/t5/t5.md) for options, keys, measurements and known problems.
 
 ## Architecture
 ```text

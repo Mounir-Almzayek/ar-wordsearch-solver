@@ -10,8 +10,8 @@ from ar_wordsearch.alphabet import ARABIC
 from ar_wordsearch.one_thread import ACTIVE as ONE_THREAD
 from ar_wordsearch.recognition.reader import Candidate, CellReading, Reader
 
-from .preview import FAMILIES, ROOT
 from .segmentation import segment
+from .templates import FAMILIES, ROOT
 
 SIZE = 40
 

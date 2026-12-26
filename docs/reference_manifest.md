@@ -11,4 +11,4 @@ All six instructor-provided files are present on main. On 2026-12-12 their Git b
 | data/examples/reference_solutions/example_1_solution.png | 161276 | cc7137018e85cc2873116d47ce16ba16a4628694502445c19a50d67daf72355c |
 | data/examples/reference_solutions/example_2_solution.jpg | 372671 | 21417b33d4b9f19fed9456707618512ece04a7cb3b4b6b551020d44bab887e65 |
 
-Reference solutions are for evaluation only, never runtime inputs. Keep the repository private. No algorithm implementation is included.
+Reference solutions are for evaluation only, never runtime inputs. Keep the repository private. The six instructor reference files remain independent of the implemented algorithms.

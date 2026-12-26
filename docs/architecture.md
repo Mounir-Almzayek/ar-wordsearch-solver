@@ -14,10 +14,9 @@ The five stages are integrated in the main application. The original course assi
 | ar_wordsearch/metrics/ | Timing and evaluation |
 | assets/templates/ | English and Arabic templates with font attribution |
 | data/ | Original examples, word lists and local captures |
-| scripts/ | Development, diagnostics and reproducible evaluation |
-| tests/ | Fixtures and automated verification |
-| docs/ | Specifications, stage guides, verified evidence and report placeholders |
+| scripts/ | T1–T5 and B1 diagnostic tools, grouped by stage |
+| tests/ | Unit tests grouped by subsystem, integration tests and fixtures |
+| docs/ | Specifications, stage guides under stages/, verified evidence |
 | results/ | Local generated measurements and submission copies (ignored by Git) |
-| optional_t6/ | Reserved optional extension |
 
 The application entry point is `python -m ar_wordsearch`; CLI wiring lives in `cli.py` and `pipeline/stages.py`. See [the project index](README.md) for stage-specific commands and output locations. Do not move template/data folders or the original assignment files without checking their callers and manifest.

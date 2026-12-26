@@ -17,6 +17,6 @@ python -m ar_wordsearch --source 1 --backend dshow --words data/words_ar.txt --o
 python -m ar_wordsearch --source data/videos/puzzle.mp4 --words data/words_ar.txt --output results/arabic/live-check
 ```
 
-Generate the Arabic printable sample with `python -m ar_wordsearch.recognition.arabic.demo`. The output is `results/arabic/demo/puzzle.png`. Use a separate target word list if testing a different puzzle.
+Generate the Arabic printable sample with `python -m scripts.b1.demo`. The output is `results/arabic/demo/puzzle.png`. Use a separate target word list if testing a different puzzle.
 
 For both languages: keep all four corners visible, use good light, hold still for initial reading, then tilt, move, partially cover and uncover the page. Confirm paths against known words, remove and replace the page, and record captured resolution and median FPS. Never count digital fixtures or a phone-screen experiment as independent printed-paper validation. Use Q to close the app.
