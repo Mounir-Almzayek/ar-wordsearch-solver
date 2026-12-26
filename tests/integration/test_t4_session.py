@@ -221,3 +221,44 @@ def test_identity_probes_skip_unchanged_grid_but_force_periodic_read_audit():
     assert current["reads"] >= initial_reads + 3
     assert later[-1].overlay_allowed and later[-1].version == early[-1].version
     assert not any(result.matrix_to_search is not None for result in later)
+
+
+def test_failed_flow_recovers_geometry_immediately_without_reusing_old_solution(monkeypatch):
+    from ar_wordsearch.tracking.models import PoseEstimate
+
+    session, current, frame = _setup()
+    old = None
+    for i in range(20):
+        result = session.step(frame(), i)
+        old = result.version
+    assert result.overlay_allowed
+    monkeypatch.setattr(session.tracker, "update", lambda _: PoseEstimate.failure("forced_loss"))
+    current["letter"] = "B"
+    recovered = session.step(frame(), 20)
+    assert recovered.detection_ran
+    assert recovered.pose.valid
+    assert not recovered.overlay_allowed
+    assert recovered.version == old
+    following = [session.step(frame(), i) for i in range(21, 60)]
+    assert not any(r.overlay_allowed and r.version == old for r in following)
+    assert following[-1].overlay_allowed and following[-1].version != old
+
+
+def test_steady_recovery_invalidates_background_epoch(monkeypatch):
+    from ar_wordsearch.pipeline.steady_session import SteadySession
+    from ar_wordsearch.tracking.models import PoseEstimate
+
+    source, current, frame = _setup()
+    session = SteadySession(
+        source.detector, source.reader, stability=StabilityConfig(stable_frames=2)
+    )
+    for i in range(20):
+        result = session.step(frame(), i)
+    assert result.overlay_allowed
+    track = session.track
+    monkeypatch.setattr(session.tracker, "update", lambda _: PoseEstimate.failure("forced_loss"))
+    monkeypatch.setattr(session, "_continued", lambda _: None)
+    current["letter"] = "B"
+    recovered = session.step(frame(), 20)
+    assert recovered.pose.valid and not recovered.overlay_allowed
+    assert session.track != track

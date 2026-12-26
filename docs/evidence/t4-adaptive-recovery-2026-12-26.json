@@ -1,0 +1,479 @@
+{
+  "scope": "Controlled generated 720p scenes; Windows Python 3.12.10 OpenCV 5.0.0, single OpenCV thread; not physical capture",
+  "base_commit": "b61695a374a5995c309373ea7e4448b18aa5fd88",
+  "app_baseline": {
+    "still": {
+      "frames": 90,
+      "drawn": 74,
+      "first_drawn_s": 0.53,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.22,
+        "max": 2.81
+      },
+      "hand_painted_max_pct": null,
+      "states": "LOCK READ TRACK"
+    },
+    "tilt_and_zoom": {
+      "frames": 120,
+      "drawn": 120,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 1.84,
+        "max": 4.04
+      },
+      "hand_painted_max_pct": null,
+      "states": "TRACK"
+    },
+    "rotate": {
+      "frames": 90,
+      "drawn": 90,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.1,
+        "max": 4.7
+      },
+      "hand_painted_max_pct": null,
+      "states": "TRACK"
+    },
+    "still_again": {
+      "frames": 105,
+      "drawn": 105,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.99,
+        "max": 4.71
+      },
+      "hand_painted_max_pct": null,
+      "states": "TRACK"
+    },
+    "hand": {
+      "frames": 60,
+      "drawn": 60,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 3.0,
+        "max": 4.71
+      },
+      "hand_painted_max_pct": 0.398,
+      "states": "TRACK"
+    },
+    "empty_table": {
+      "frames": 30,
+      "drawn": 0,
+      "first_drawn_s": null,
+      "drawn_without_page": 0,
+      "words": null,
+      "word_error_px": null,
+      "hand_painted_max_pct": null,
+      "states": "LOST SEARCH"
+    },
+    "second_page": {
+      "frames": 150,
+      "drawn": 128,
+      "first_drawn_s": 0.73,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 1.53,
+        "max": 4.43
+      },
+      "hand_painted_max_pct": null,
+      "states": "SEARCH LOCK READ TRACK"
+    },
+    "unseen_16x16": {
+      "frames": 210,
+      "drawn": 185,
+      "first_drawn_s": 0.83,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.51,
+        "max": 4.0
+      },
+      "hand_painted_max_pct": null,
+      "states": "LOST SEARCH LOCK READ TRACK"
+    },
+    "overall": {
+      "frames": 855,
+      "frame_ms": {
+        "median": 68.6,
+        "p95": 211.2,
+        "max": 890.5
+      },
+      "median_processing_fps": 14.6,
+      "detection_pct": 3.51,
+      "searches": 9
+    }
+  },
+  "app_candidate": {
+    "still": {
+      "frames": 90,
+      "drawn": 74,
+      "first_drawn_s": 0.53,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.22,
+        "max": 2.81
+      },
+      "hand_painted_max_pct": null,
+      "states": "LOCK READ TRACK"
+    },
+    "tilt_and_zoom": {
+      "frames": 120,
+      "drawn": 120,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 1.84,
+        "max": 4.04
+      },
+      "hand_painted_max_pct": null,
+      "states": "TRACK"
+    },
+    "rotate": {
+      "frames": 90,
+      "drawn": 90,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.1,
+        "max": 4.7
+      },
+      "hand_painted_max_pct": null,
+      "states": "TRACK"
+    },
+    "still_again": {
+      "frames": 105,
+      "drawn": 105,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.99,
+        "max": 4.71
+      },
+      "hand_painted_max_pct": null,
+      "states": "TRACK"
+    },
+    "hand": {
+      "frames": 60,
+      "drawn": 60,
+      "first_drawn_s": 0.0,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 3.0,
+        "max": 4.71
+      },
+      "hand_painted_max_pct": 0.398,
+      "states": "TRACK"
+    },
+    "empty_table": {
+      "frames": 30,
+      "drawn": 0,
+      "first_drawn_s": null,
+      "drawn_without_page": 0,
+      "words": null,
+      "word_error_px": null,
+      "hand_painted_max_pct": null,
+      "states": "LOST SEARCH"
+    },
+    "second_page": {
+      "frames": 150,
+      "drawn": 133,
+      "first_drawn_s": 0.57,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 1.55,
+        "max": 4.45
+      },
+      "hand_painted_max_pct": null,
+      "states": "LOCK READ TRACK"
+    },
+    "unseen_16x16": {
+      "frames": 210,
+      "drawn": 184,
+      "first_drawn_s": 0.87,
+      "drawn_without_page": 0,
+      "words": {
+        "CAMERA": "EXACT",
+        "PIXEL": "EXACT",
+        "KERNEL": "EXACT",
+        "FILTER": "EXACT",
+        "CORNER": "EXACT",
+        "VISION": "EXACT",
+        "MATRIX": "EXACT",
+        "EDGE": "EXACT",
+        "ROBOT": "NOT_FOUND"
+      },
+      "word_error_px": {
+        "median": 2.13,
+        "max": 4.38
+      },
+      "hand_painted_max_pct": null,
+      "states": "LOST SEARCH LOCK READ TRACK"
+    },
+    "overall": {
+      "frames": 855,
+      "frame_ms": {
+        "median": 67.3,
+        "p95": 154.0,
+        "max": 869.4
+      },
+      "median_processing_fps": 14.9,
+      "detection_pct": 3.63,
+      "searches": 9
+    }
+  },
+  "t4_oracle_baseline": {
+    "scope": "synthetic T4 only; oracle detection and mock recognition; not application FPS",
+    "python": "3.12.10",
+    "machine": "AMD64",
+    "opencv": "5.0.0",
+    "opencv_threads": 1,
+    "frame_size": [
+      1280,
+      720
+    ],
+    "seed": 7,
+    "scenarios": [
+      {
+        "scenario": "static",
+        "frames": 120,
+        "oracle_detection_ratio_pct": 2.5,
+        "valid_pose_ratio_pct": 100.0,
+        "median_t4_ms": 14.978600000063125,
+        "p95_t4_ms": 31.186515000126743,
+        "median_t4_only_throughput_fps": 66.7619136632119,
+        "tracked_corner_rmse_median_px": 0.0,
+        "tracked_corner_rmse_p95_px": 0.0,
+        "occlusion_mask_iou_median": null
+      },
+      {
+        "scenario": "motion",
+        "frames": 120,
+        "oracle_detection_ratio_pct": 5.0,
+        "valid_pose_ratio_pct": 90.0,
+        "median_t4_ms": 23.81079999997837,
+        "p95_t4_ms": 164.75229999995236,
+        "median_t4_only_throughput_fps": 41.997748920696004,
+        "tracked_corner_rmse_median_px": 0.7333128154277802,
+        "tracked_corner_rmse_p95_px": 2.6355255722999558,
+        "occlusion_mask_iou_median": null
+      },
+      {
+        "scenario": "occlusion",
+        "frames": 120,
+        "oracle_detection_ratio_pct": 2.5,
+        "valid_pose_ratio_pct": 100.0,
+        "median_t4_ms": 34.75659999992331,
+        "p95_t4_ms": 49.01589499985448,
+        "median_t4_only_throughput_fps": 28.771513899581848,
+        "tracked_corner_rmse_median_px": 0.0,
+        "tracked_corner_rmse_p95_px": 0.0001819894532673061,
+        "occlusion_mask_iou_median": 0.9166666666666666
+      }
+    ]
+  },
+  "t4_oracle_candidate": {
+    "scope": "synthetic T4 only; oracle detection and mock recognition; not application FPS",
+    "python": "3.12.10",
+    "machine": "AMD64",
+    "opencv": "5.0.0",
+    "opencv_threads": 1,
+    "frame_size": [
+      1280,
+      720
+    ],
+    "seed": 7,
+    "scenarios": [
+      {
+        "scenario": "static",
+        "frames": 120,
+        "oracle_detection_ratio_pct": 2.5,
+        "valid_pose_ratio_pct": 100.0,
+        "median_t4_ms": 12.619200000017372,
+        "p95_t4_ms": 28.456550000055355,
+        "median_t4_only_throughput_fps": 79.2443261061417,
+        "tracked_corner_rmse_median_px": 0.0,
+        "tracked_corner_rmse_p95_px": 0.0,
+        "occlusion_mask_iou_median": null
+      },
+      {
+        "scenario": "motion",
+        "frames": 120,
+        "oracle_detection_ratio_pct": 5.0,
+        "valid_pose_ratio_pct": 90.0,
+        "median_t4_ms": 14.078699999913624,
+        "p95_t4_ms": 105.97954000014624,
+        "median_t4_only_throughput_fps": 71.02928537479563,
+        "tracked_corner_rmse_median_px": 0.7333128154277802,
+        "tracked_corner_rmse_p95_px": 2.6355255722999558,
+        "occlusion_mask_iou_median": null
+      },
+      {
+        "scenario": "occlusion",
+        "frames": 120,
+        "oracle_detection_ratio_pct": 2.5,
+        "valid_pose_ratio_pct": 100.0,
+        "median_t4_ms": 18.70354999994106,
+        "p95_t4_ms": 28.10992999991413,
+        "median_t4_only_throughput_fps": 53.465785907121976,
+        "tracked_corner_rmse_median_px": 0.0,
+        "tracked_corner_rmse_p95_px": 0.0001819894532673061,
+        "occlusion_mask_iou_median": 0.9166666666666666
+      }
+    ]
+  },
+  "session_oracle": {
+    "baseline_recovery_frames": 12,
+    "candidate_recovery_frames": 13,
+    "baseline_stale": 0,
+    "candidate_stale": 0
+  },
+  "tests_windows": 306
+}

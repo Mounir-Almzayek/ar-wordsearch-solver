@@ -44,10 +44,11 @@ DETECTION_WIDTH = 960
 # finds more words than the 0.3 of the T3 report, while 0.5 starts to invent absent words.
 LOW_CONFIDENCE = 0.40
 READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
-# The T4 default of 1.2 px per frame never accepts a page held by hand. The limit counts per
-# frame, so a slow computer needs more: at 12 frames per second a moving hand reached 17 px.
-# T4 still rejects unsharp frames, and at least five readings are averaged.
-STABILITY = StabilityConfig(enter_motion_px=16.0, exit_motion_px=24.0)
+# The earlier phone/laptop tests calibrated 16/24 px at about 12 FPS.
+# Use a bounded 18 Hz reference to preserve the measured 8 px jitter tolerance at 30 Hz.
+STABILITY = StabilityConfig(
+    enter_motion_px=16.0, exit_motion_px=24.0, motion_reference_fps=18.0, max_motion_scale=1.25
+)
 SAME_LETTERS = 0.7  # share of equal letters; different puzzles share about one in 26
 SAME_PAGE = 0.75  # share of the known letters that a partly hidden page must repeat
 MAX_OTHER = 0.04  # share of cells that may clearly show another letter

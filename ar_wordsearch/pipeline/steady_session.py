@@ -94,8 +94,6 @@ class SteadySession(TrackingSession):
     def _pose(self, frame: GrayImage, frame_id: int, request: WorkRequest) -> PoseEstimate:
         pose = super()._pose(frame, frame_id, request)
         if not pose.valid:
-            pose = self._continued(frame) or pose
-        if not pose.valid:
             return pose
         if self._last_pose is None:
             self.track += 1
@@ -103,6 +101,17 @@ class SteadySession(TrackingSession):
         if corrected is None or not self.tracker._adopt_recovery(frame, corrected):
             return pose
         return corrected
+
+    def _continue_pose(self, frame: GrayImage) -> PoseEstimate | None:
+        return self._continued(frame)
+
+    def _on_tracking_interrupted(self) -> None:
+        # Invalidate the asynchronous reader before a same-frame detector recovery.
+        self._last_pose = None
+        self._last_view = None
+        self._anchor_image = None
+        self._anchor_points = None
+        # _pose increments track before the first read of a reacquired page.
 
     def _aligned(
         self,
@@ -117,13 +126,21 @@ class SteadySession(TrackingSession):
         moved, status, _ = cv2.calcOpticalFlowPyrLK(
             image, _warp(frame, pose, geometry), points, None, winSize=(21, 21), maxLevel=levels
         )
-        found = status.ravel() == 1
+        if moved is None or status is None:
+            return None
+        found = (status.ravel() == 1) & np.isfinite(moved.reshape(-1, 2)).all(axis=1)
         if found.sum() < MIN_POINTS:
             return None
         shift, inliers = cv2.findHomography(points[found], moved[found], cv2.RANSAC, MAX_ERROR_PX)
-        if shift is None or inliers.sum() < max(MIN_POINTS, MIN_INLIER_SHARE * len(points)):
+        if (
+            shift is None
+            or inliers is None
+            or inliers.sum() < max(MIN_POINTS, MIN_INLIER_SHARE * len(points))
+        ):
             return None
         matrix = pose.h_g2f @ shift
+        if abs(matrix[2, 2]) < 1e-10:
+            return None
         matrix = matrix / matrix[2, 2]
         try:
             corners = project_points(matrix, _canonical_corners(geometry.shape, geometry.cell_px))
@@ -151,6 +168,11 @@ class SteadySession(TrackingSession):
         correlation, _ = cell_structure(view, present, self._geometry.shape)
         if np.median(correlation) < UNCHANGED:
             return None
+        if self._reference is not None and self._reference.shape == present.shape:
+            agreement, texture = cell_structure(self._reference, present, self._geometry.shape)
+            informative = texture >= 8.0
+            if informative.sum() < 8 or np.mean(agreement[informative] >= 0.72) < 0.68:
+                return None
         tracker = OpticalFlowTracker(self.tracker.config)
         if not tracker.initialize(frame, found.h_g2f, found.corners_f).valid:
             return None

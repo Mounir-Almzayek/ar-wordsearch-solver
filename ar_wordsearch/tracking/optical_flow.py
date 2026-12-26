@@ -14,10 +14,14 @@ def _check_gray(image: GrayImage) -> None:
         raise ValueError("Expected a nonempty uint8 grayscale frame")
 
 
-def _seed_points(gray: GrayImage, corners: Points, cfg: TrackingConfig) -> Points:
+def _seed_points(
+    gray: GrayImage, corners: Points, cfg: TrackingConfig, verified: GrayImage | None = None
+) -> Points:
     """Select features in spatial tiles, restricted to the visible polygon."""
     mask = np.zeros(gray.shape, dtype=np.uint8)
     cv2.fillConvexPoly(mask, np.rint(corners).astype(np.int32), 255)
+    if verified is not None:
+        mask &= verified
     x, y, width, height = cv2.boundingRect(corners)
     x0, y0 = max(x, 0), max(y, 0)
     x1, y1 = min(x + width, gray.shape[1]), min(y + height, gray.shape[0])
@@ -146,7 +150,34 @@ class OpticalFlowTracker:
             return self._fail(pose.reason)
         if not appearance_ok:
             return self._fail("tracked_appearance_mismatch")
+        self._renew_points(gray, pose)
         return pose
+
+    def _renew_points(self, gray: GrayImage, pose: PoseEstimate) -> None:
+        """Renew sparse/clustered support only after independently verified appearance."""
+        if not self.config.use_keyframe or self._pairs is None:
+            return
+        cfg = self.config
+        if len(self._pairs.frame) >= cfg.reseed_below and pose.coverage >= 2 * cfg.min_coverage:
+            return
+        try:
+            verified = self.keyframe.verified_feature_mask(gray, pose.corners_f)
+            if verified is None:
+                return
+            points = _seed_points(gray, pose.corners_f, cfg, verified)
+            if len(points) < cfg.min_points:
+                return
+            anchored = project_points(np.linalg.inv(pose.h_g2f), points)
+            area = abs(quad_area(self._corners_g))
+            coverage = float(cv2.contourArea(cv2.convexHull(anchored))) / area
+            # Do not trade robust existing coverage for a larger but clustered set.
+            if coverage < max(cfg.min_coverage, pose.coverage * 0.95):
+                return
+            if len(points) <= len(self._pairs.frame) and coverage <= pose.coverage:
+                return
+            self._pairs = Correspondences(anchored, points)
+        except (ValueError, cv2.error, np.linalg.LinAlgError, ZeroDivisionError):
+            return
 
     def _adopt_recovery(self, gray: GrayImage, pose: PoseEstimate) -> bool:
         """Re-seed in the verified pose while preserving original keyframe anchors."""
@@ -212,4 +243,6 @@ class OpticalFlowTracker:
     @property
     def needs_refresh(self) -> bool:
         """Request a detector refresh rather than blindly reseed on occluders."""
-        return self._pairs is None or len(self._pairs.frame) < self.config.reseed_below
+        if self._pairs is None or len(self._pairs.frame) < self.config.reseed_below:
+            return True
+        return 0 < self._pose.coverage < 2 * self.config.min_coverage

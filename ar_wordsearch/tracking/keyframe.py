@@ -96,18 +96,42 @@ class KeyframeRecovery:
         result = result.reshape(64, -1)
         return result - result.mean(axis=1, keepdims=True)
 
-    def appearance_score(self, frame: GrayImage, corners: Points) -> float:
-        """Compare high-frequency structure instead of repeated low-frequency grid layout."""
+    def _appearance_blocks(
+        self, frame: GrayImage, corners: Points
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return patch matches and informative reference blocks (8 by 8)."""
         if self._reference_structure is None:
-            return 0.0
+            blank = np.zeros(64, bool)
+            return blank, blank
         a = self._reference_structure
         b = self._structure(self._patch(frame, corners))
         norm = np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
         correlation = (a * b).sum(axis=1) / np.maximum(norm, 1e-6)
         informative = np.linalg.norm(a, axis=1) > 1e-3
+        return correlation >= self.config.min_patch_correlation, informative
+
+    def appearance_score(self, frame: GrayImage, corners: Points) -> float:
+        """Compare high-frequency structure instead of repeated low-frequency grid layout."""
+        matches, informative = self._appearance_blocks(frame, corners)
         if informative.sum() < 8:
             return 0.0
-        return float(np.mean(correlation[informative] >= self.config.min_patch_correlation))
+        return float(np.mean(matches[informative]))
+
+    def verified_feature_mask(self, frame: GrayImage, corners: Points) -> GrayImage | None:
+        """Mask for reseeding only in reference-consistent, informative blocks."""
+        matches, informative = self._appearance_blocks(frame, corners)
+        if informative.sum() < 8 or matches[informative].mean() < self.config.orientation_agreement:
+            return None
+        side = self.config.patch_side
+        patch = cv2.resize(
+            ((matches & informative).reshape(8, 8) * 255).astype(np.uint8),
+            (side, side),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        source = np.array([[0, 0], [side - 1, 0], [side - 1, side - 1], [0, side - 1]], np.float32)
+        h = cv2.getPerspectiveTransform(source, corners.astype(np.float32))
+        mask = cv2.warpPerspective(patch, h, frame.shape[::-1], flags=cv2.INTER_NEAREST)
+        return cv2.erode(mask, np.ones((5, 5), np.uint8))
 
     def appearance_valid(self, frame: GrayImage, corners: Points) -> bool:
         return (

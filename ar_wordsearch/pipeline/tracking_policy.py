@@ -55,6 +55,16 @@ class TrackingPolicy:
             probe_identity=tracking and probe_due,
         )
 
+    def can_retry_detection(self, frame_id: int) -> bool:
+        """Bound recovery work even when optical flow fails repeatedly."""
+        return self._last_detection is None or (
+            frame_id - self._last_detection >= self.config.retry_interval
+        )
+
+    def detected_on(self, frame_id: int) -> bool:
+        """Report actual detector invocations, including emergency recovery."""
+        return self._last_detection == frame_id
+
     def record_detection(self, frame_id: int) -> None:
         if self._last_detection == frame_id:
             raise ValueError("Detection already recorded for this frame")
