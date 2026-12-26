@@ -5,6 +5,7 @@ No dependency on a teammate's module, no new shared contract.
 
 import numpy as np
 
+from ar_wordsearch.alphabet import LETTERS
 from ar_wordsearch.tracking.photometry import cell_structure
 from ar_wordsearch.tracking.pose import project_points
 
@@ -55,7 +56,7 @@ def adapt_cell_readings(cells: np.ndarray) -> Reading:
             cell.valid
             and isinstance(cell.char, str)
             and len(cell.char) == 1
-            and cell.char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            and cell.char in LETTERS
         ):
             score = float(cell.confidence)
             if np.isfinite(score) and 0 <= score <= 1:

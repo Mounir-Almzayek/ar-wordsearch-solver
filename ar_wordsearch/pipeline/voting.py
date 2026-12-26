@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ar_wordsearch.alphabet import LETTERS
+
 
 @dataclass(frozen=True)
 class VotingConfig:
@@ -66,7 +68,7 @@ class TemporalVoter:
             raise ValueError("Observation shape mismatch")
         if np.any(~np.isfinite(confidence)) or np.any((confidence < 0) | (confidence > 1)):
             raise ValueError("Confidence must be finite and normalized")
-        alphabet = np.array(list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+        alphabet = np.array(list(LETTERS))
         known = np.isin(letters, alphabet)
         weights = np.where(
             visible.astype(bool) & known & (confidence >= self.config.min_confidence),
