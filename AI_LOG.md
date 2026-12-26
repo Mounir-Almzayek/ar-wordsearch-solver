@@ -48,4 +48,6 @@
 
 | 2026-12-26 | Integration / maintainer | Windows camera re-test | ChatGPT ran the updated candidate with the user's authorization on the Windows laptop, measured temporary camera modes and a stationary printed-page test. | No persistent camera changes, private footage, or source changes. | 290 Windows tests passed; three DirectShow settings about 10 FPS capture, MSMF timeout; 109/134 overlay frames in the stationary test, seven EXACT statuses, independent truth and 15 FPS acceptance outstanding. |
 
+| 2026-12-26 | Integration / B1 | Arabic isolated letters | ChatGPT extended the UTF-8 solver, classical body-and-dot reader, tracking adapters, orientation, voting and HUD, plus experiments and tests. | Reuses existing licensed templates; no OCR or trained model. Known-font and unseen-font results separated. Fused marks and low resolution remain limitations. | Controlled 112/112 at 64px for known templates, 10/28 on held-out Aref Ruqaa; full-pipeline generated page and four rotation tests passed. Actual camera and acceptance pending; see docs/b1.md. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.

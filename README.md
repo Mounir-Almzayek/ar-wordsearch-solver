@@ -18,6 +18,8 @@ python -m ar_wordsearch --source 0 --words data/words.txt
 ```
 For a source that already supplies reversed text, add `--input-mirrored`; `--mirror` (`m`) independently flips only the display.
 
+For Arabic isolated-letter puzzles, use `--words data/words_ar.txt`. See [B1 Arabic support](docs/b1.md) for a printable demo, measurements and limitations.
+
 See [the application guide](docs/t5.md) for options, keys, measurements and known problems.
 
 ## Architecture

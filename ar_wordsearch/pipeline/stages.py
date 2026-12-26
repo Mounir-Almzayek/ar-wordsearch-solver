@@ -7,8 +7,10 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from ar_wordsearch.alphabet import word_language
 from ar_wordsearch.ar.renderer import ArRenderer
 from ar_wordsearch.grid import detect
+from ar_wordsearch.recognition.arabic.reader import ArabicReader
 from ar_wordsearch.recognition.orientation import Orientation, rank_orientations
 from ar_wordsearch.recognition.reader import Candidate, CellReading
 from ar_wordsearch.search.solver import solve
@@ -183,7 +185,8 @@ class LetterReader:
 
     def __init__(self, words: Sequence[str]) -> None:
         self.words = tuple(dict.fromkeys(words))
-        self.reader = FastReader()
+        self.language = word_language(self.words)
+        self.reader = ArabicReader() if self.language == "ar" else FastReader()
         self.reset()
 
     def reset(self) -> None:
@@ -202,8 +205,17 @@ class LetterReader:
         cell_px = CELL_PX * READER_SCALE
         size = shape[1] * cell_px, shape[0] * cell_px
         large = cv2.resize(grid, size, interpolation=cv2.INTER_CUBIC)
-        padded, windows = centered_cells(large, shape, cell_px)
-        padded = sharpen_letters(padded, cell_px)
+        if self.language == "ar":
+            # Keep detached Arabic dots inside the original cell; do not recenter on its body.
+            padded = large
+            windows = [
+                (c * cell_px, r * cell_px, (c + 1) * cell_px, (r + 1) * cell_px)
+                for r in range(shape[0])
+                for c in range(shape[1])
+            ]
+        else:
+            padded, windows = centered_cells(large, shape, cell_px)
+            padded = sharpen_letters(padded, cell_px)
         if track != self._track:
             best = choose_direction(
                 rank_orientations(

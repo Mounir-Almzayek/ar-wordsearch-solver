@@ -2,9 +2,13 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
+
+from ar_wordsearch.alphabet import ARABIC
 
 from .canvas import Color, Result, word_colors
 
@@ -50,6 +54,51 @@ def entries(status: Status) -> list[Entry]:
     ]
 
 
+@lru_cache(maxsize=256)
+def arabic_word_mask(word: str, height: int) -> np.ndarray:
+    """Render isolated puzzle letters in logical right-to-left order, no new dependency."""
+    if not word or any(char not in ARABIC for char in word) or height < 1:
+        raise ValueError("Expected Arabic base letters and positive height")
+    root = Path(__file__).resolve().parents[2] / "assets/templates/arabic/NotoNaskhArabic/full"
+    tiles = []
+    for char in reversed(word):
+        raw = cv2.imdecode(np.frombuffer((root / f"{char}.png").read_bytes(), np.uint8), 0)
+        tiles.append(cv2.resize(255 - raw, (height, height), interpolation=cv2.INTER_AREA))
+    mask = np.hstack(tiles)
+    mask.flags.writeable = False
+    return mask
+
+
+def _arabic_label(label: str) -> bool:
+    word = label.rstrip("?")
+    return bool(word) and all(c in ARABIC for c in word)
+
+
+def _label_mask(label: str, height: int) -> np.ndarray:
+    mask = arabic_word_mask(label.rstrip("?"), height)
+    if label.endswith("?"):
+        mark = np.zeros((height, height), np.uint8)
+        cv2.putText(mark, "?", (2, height - 3), FONT, height / 30, 255, 1, cv2.LINE_AA)
+        mask = np.hstack((mark, mask))
+    return mask
+
+
+def _paint_label(image: np.ndarray, mask: np.ndarray, x: int, y: int, color: Color) -> None:
+    top = max(0, y - mask.shape[0])
+    bottom = min(y, image.shape[0])
+    right = min(image.shape[1], x + mask.shape[1])
+    if bottom <= top or right <= x:
+        return
+    alpha = (
+        mask[top - (y - mask.shape[0]) : bottom - (y - mask.shape[0]), : right - x, None].astype(
+            np.float32
+        )
+        / 255
+    )
+    target = image[top:bottom, x:right]
+    target[:] = (target * (1 - alpha) + np.array(color) * alpha).astype(np.uint8)
+
+
 def draw_status(image: np.ndarray, status: Status) -> int:
     """Draw in place on a uint8 BGR image and return the bar height in pixels."""
     height, width = image.shape[:2]
@@ -59,7 +108,11 @@ def draw_status(image: np.ndarray, status: Status) -> int:
     pad = round(14 * scale)
     items = entries(status)
 
+    glyph_height = max(12, line)
+
     def measure(text: str) -> int:
+        if _arabic_label(text):
+            return _label_mask(text, glyph_height).shape[1]
         return cv2.getTextSize(text, FONT, scale, thick)[0][0]
 
     header = status.state + (f"   FPS {status.fps:.1f}" if status.fps is not None else "")
@@ -95,7 +148,10 @@ def draw_status(image: np.ndarray, status: Status) -> int:
             fill = cv2.FILLED if item.status == "EXACT" else thick
             cv2.circle(image, (x + radius, middle), radius, item.color, fill, cv2.LINE_AA)
         start = x + line * 2 // 3
-        cv2.putText(image, label, (start, y), FONT, scale, item.color, thick, cv2.LINE_AA)
+        if _arabic_label(label):
+            _paint_label(image, _label_mask(label, glyph_height), start, y, item.color)
+        else:
+            cv2.putText(image, label, (start, y), FONT, scale, item.color, thick, cv2.LINE_AA)
         if item.status == "NOT_FOUND":
             end = start + measure(label)
             cv2.line(image, (start, middle), (end, middle), item.color, thick, cv2.LINE_AA)

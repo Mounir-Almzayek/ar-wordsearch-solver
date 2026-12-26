@@ -6,6 +6,8 @@ from math import isfinite
 from pathlib import Path
 from typing import Literal, Protocol
 
+from ar_wordsearch.alphabet import normalize_word, word_language
+
 Point = tuple[int, int]
 DIRECTIONS = tuple((r, c) for r in (-1, 0, 1) for c in (-1, 0, 1) if r or c)
 
@@ -51,9 +53,7 @@ class WordResult:
 
 
 def _letters(value: str) -> str:
-    if not value.isascii() or not value.isalpha():
-        raise ValueError(f"Expected English letters, got {value!r}")
-    return value.upper()
+    return normalize_word(value)
 
 
 def load_words(path: str | Path) -> tuple[str, ...]:
@@ -62,6 +62,7 @@ def load_words(path: str | Path) -> tuple[str, ...]:
     words = tuple(_letters(line.strip()) for line in lines if line.strip())
     if not 5 <= len(words) <= 10:
         raise ValueError("Expected 5 to 10 words in the file")
+    word_language(words)
     return words
 
 

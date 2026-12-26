@@ -7,6 +7,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from ar_wordsearch.alphabet import LETTERS
 from ar_wordsearch.tracking.clarity import ClarityConfig, ClarityObservation, ClearGridGate
 from ar_wordsearch.tracking.config import (
     PolicyConfig,
@@ -273,7 +274,7 @@ class TrackingSession:
         valid = (
             visible
             & reading.visible.astype(bool)
-            & np.isin(reading.letters, list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+            & np.isin(reading.letters, list(LETTERS))
             & np.isfinite(reading.confidence)
             & (reading.confidence >= self.config.min_reader_confidence)
             & (reading.confidence <= 1)
