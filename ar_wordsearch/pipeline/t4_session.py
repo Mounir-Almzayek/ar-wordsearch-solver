@@ -228,6 +228,7 @@ class TrackingSession:
             if previous is not None:
                 # A genuinely incompatible raster cannot be compared to the old
                 # reference. Retire its token and bootstrap from clean evidence.
+                self._on_tracking_interrupted()
                 self.content.reset()
                 self.identity.reset()
                 self._reference = None
@@ -246,17 +247,37 @@ class TrackingSession:
             if discrepancy > tolerance:
                 # The detector disagrees with tracking: do not trust cached content.
                 self._lose()
+                self._on_tracking_interrupted()
         self._geometry = candidate
         self.tracker = fresh
         return pose
 
     def _pose(self, frame: GrayImage, frame_id: int, request: WorkRequest) -> PoseEstimate:
         pose = self.tracker.update(frame) if request.track else PoseEstimate.failure("waiting")
-        if request.detect:
+        # On an actual tracking failure, recover geometry immediately when due.
+        # Mark old content lost BEFORE installing any new detector result.
+        emergency = request.track and not pose.valid
+        if emergency:
+            # A subclass may maintain a verified frame-to-frame continuation.
+            continued = self._continue_pose(frame)
+            if continued is not None and continued.valid:
+                pose = continued
+                emergency = False
+            else:
+                self._lose()
+                self._on_tracking_interrupted()
+        if request.detect or (emergency and self.policy.can_retry_detection(frame_id)):
             refreshed = self._detect(frame, frame_id, pose)
             if refreshed.valid:
                 pose = refreshed
         return pose
+
+    def _continue_pose(self, frame: GrayImage) -> PoseEstimate | None:
+        """Optional independently verified continuation before emergency detection."""
+        return None
+
+    def _on_tracking_interrupted(self) -> None:
+        """Notify integrations that observations cannot cross a tracking interruption."""
 
     def _new_voter(self, shape: GridShape) -> TemporalVoter:
         return TemporalVoter(shape, VotingConfig(min_confidence=self.config.min_reader_confidence))
@@ -387,7 +408,12 @@ class TrackingSession:
         return verified_clear, None
 
     def step(
-        self, frame: GrayImage, frame_id: int, *, verified_clear: bool | None = None
+        self,
+        frame: GrayImage,
+        frame_id: int,
+        *,
+        verified_clear: bool | None = None,
+        timestamp: float | None = None,
     ) -> SessionResult:
         """Process raw unmirrored grayscale; callbacks are synchronous and injected."""
         if frame_id <= self._last_frame:
@@ -398,7 +424,7 @@ class TrackingSession:
         started = perf_counter()
         request = self.policy.request(frame_id, needs_refresh=self.tracker.needs_refresh)
         pose = self._pose(frame, frame_id, request)
-        detected = request.detect
+        detected = self.policy.detected_on(frame_id)
         if not pose.valid or self._geometry is None or pose.corners_f is None:
             self._lose()
             state = self.policy.observe(StateInput())
@@ -417,7 +443,9 @@ class TrackingSession:
                 (perf_counter() - started) * 1000,
             )
         geometry = self._geometry
-        quality = self.stability.update(_quality_roi(frame, pose.corners_f), pose.corners_f)
+        quality = self.stability.update(
+            _quality_roi(frame, pose.corners_f), pose.corners_f, timestamp=timestamp
+        )
         grid = _warp(frame, pose, geometry)
         clarity = self.clarity.update(
             grid, geometry.shape, pose.corners_f, frame.shape, stable=quality.stable

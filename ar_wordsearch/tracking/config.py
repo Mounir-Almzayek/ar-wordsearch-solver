@@ -60,10 +60,14 @@ class StabilityConfig:
     enter_motion_px: float = 1.2
     exit_motion_px: float = 2.5
     stable_frames: int = 5
+    motion_reference_fps: float = 30.0
+    max_motion_scale: float = 2.5
 
     def __post_init__(self) -> None:
         if not 0 <= self.enter_motion_px < self.exit_motion_px:
             raise ValueError("Invalid stability hysteresis")
+        if not 1 <= self.motion_reference_fps <= 120 or not 1 <= self.max_motion_scale <= 3:
+            raise ValueError("Invalid timing calibration")
         if self.stable_frames < 1 or self.min_laplacian_variance < 0:
             raise ValueError("Invalid stability settings")
         if not 0 < self.min_relative_sharpness <= 1:

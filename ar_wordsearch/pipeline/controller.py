@@ -174,7 +174,7 @@ class Controller:
         packet = FramePacket(packet.frame_id, packet.timestamp, frame)
         gray = self.prepare(packet)
         prepared = perf_counter()
-        result = self.session.step(gray, packet.frame_id)
+        result = self.session.step(gray, packet.frame_id, timestamp=packet.timestamp)
         self._finish(result.pose.h_g2f if result.pose.valid else None)
         sheet = self._sheet()
         tracked = perf_counter()

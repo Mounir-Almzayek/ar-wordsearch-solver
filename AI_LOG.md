@@ -50,4 +50,6 @@
 
 | 2026-12-26 | Integration / B1 | Arabic isolated letters | ChatGPT extended the UTF-8 solver, classical body-and-dot reader, tracking adapters, orientation, voting and HUD, plus experiments and tests. | Reuses existing licensed templates; no OCR or trained model. Known-font and unseen-font results separated. Fused marks and low resolution remain limitations. | Controlled 112/112 at 64px for known templates, 10/28 on held-out Aref Ruqaa; full-pipeline generated page and four rotation tests passed. Actual camera and acceptance pending; see docs/b1.md. |
 
+| 2026-12-26 | T4 / maintainer | Adaptive recovery | ChatGPT added conservative point renewal, bounded timestamp-aware motion, same-frame detector retry, content/reader invalidation on interrupted tracking, and tests. | Rejected wider motion tolerance when it regressed hand-jitter and word results; retained old identity and geometry safety checks. | 306 Windows tests passed; controlled 855-frame comparison and raw evidence in docs/tracking/experiments.md. Physical-camera validation not claimed. |
+
 Add an entry for each subsequent use, including what was accepted/rejected and how the work was verified.

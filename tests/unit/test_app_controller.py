@@ -62,7 +62,7 @@ class Session:
         self.frames = []
         self.resets = 0
 
-    def step(self, gray, frame_id):
+    def step(self, gray, frame_id, *, timestamp=None):
         self.frames.append((gray.shape, frame_id))
         return self.results.pop(0)
 

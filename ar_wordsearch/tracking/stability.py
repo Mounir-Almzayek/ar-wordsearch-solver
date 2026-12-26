@@ -1,6 +1,7 @@
 """Reading eligibility, independent of the recognition implementation."""
 
 from dataclasses import dataclass
+from math import isfinite
 
 import cv2
 import numpy as np
@@ -26,11 +27,14 @@ class StabilityGate:
 
     def reset(self) -> None:
         self._previous: Points | None = None
+        self._timestamp: float | None = None
         self._count = 0
         self._stable = False
         self._sharpness_baseline: float | None = None
 
-    def update(self, gray_roi: GrayImage, corners_f: Points | None) -> StabilityObservation:
+    def update(
+        self, gray_roi: GrayImage, corners_f: Points | None, *, timestamp: float | None = None
+    ) -> StabilityObservation:
         """Use a native-resolution grayscale grid ROI; corner motion is in raw F."""
         if corners_f is None:
             self.reset()
@@ -47,13 +51,31 @@ class StabilityGate:
             if self._previous is None
             else float(np.max(np.linalg.norm(corners - self._previous, axis=1)))
         )
+        # Normalize displacement to the configured reference frame rate.
+        # A long gap is not evidence of stillness, and must restart the gate.
+        scale = 1.0
+        if timestamp is not None:
+            if not isfinite(timestamp):
+                raise ValueError("Expected finite frame timestamp")
+            if self._timestamp is not None:
+                elapsed = timestamp - self._timestamp
+                if elapsed <= 0 or elapsed > 0.25:
+                    self._count = 0
+                    self._stable = False
+                    motion = None
+                else:
+                    scale = min(
+                        self.config.max_motion_scale,
+                        max(0.5, elapsed * self.config.motion_reference_fps),
+                    )
+        self._timestamp = timestamp
         self._previous = corners.copy()
         cfg = self.config
         threshold = cfg.exit_motion_px if self._stable else cfg.enter_motion_px
         floor = cfg.min_laplacian_variance
         if self._sharpness_baseline is not None:
             floor = max(floor, self._sharpness_baseline * cfg.min_relative_sharpness)
-        if sharpness >= floor and motion is not None and motion <= threshold:
+        if sharpness >= floor and motion is not None and motion <= threshold * scale:
             self._count = min(self._count + 1, cfg.stable_frames)
         else:
             self._count = 0
