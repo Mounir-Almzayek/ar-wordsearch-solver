@@ -9,8 +9,10 @@ import cv2
 import numpy as np
 
 from ar_wordsearch.ar.renderer import ArRenderer, Sheet, Solution
-from ar_wordsearch.search.solver import WordResult, solve
+from ar_wordsearch.search.solver import WordResult
 from ar_wordsearch.video.source import FramePacket
+
+from .mixed import solve_words
 
 MAX_FRAME = (1280, 720)
 SMALL_CELL_PX = 24  # 73% of the letters were right at 17 px and 95% at 29 px
@@ -160,7 +162,7 @@ class Controller:
         return self._refine(gray, result)
 
     def _search(self, letters: Sequence, token: Any, only_better: bool = False) -> None:
-        found = solve(letters, self.words, low_confidence=self.low_confidence)
+        found = solve_words(letters, self.words, low_confidence=self.low_confidence)
         self.searches += 1
         if only_better and quality(found) <= quality(self.renderer.solution.results):
             return

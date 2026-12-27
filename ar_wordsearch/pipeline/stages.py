@@ -10,10 +10,9 @@ import numpy as np
 from ar_wordsearch.alphabet import word_language
 from ar_wordsearch.ar.renderer import ArRenderer
 from ar_wordsearch.grid import detect
-from ar_wordsearch.recognition.arabic.reader import ArabicReader
 from ar_wordsearch.recognition.orientation import Orientation, rank_orientations
 from ar_wordsearch.recognition.reader import Candidate, CellReading
-from ar_wordsearch.search.solver import solve
+from ar_wordsearch.tracking.clarity import ClarityConfig
 from ar_wordsearch.tracking.config import SessionConfig, StabilityConfig
 from ar_wordsearch.tracking.identity import IdentityConfig
 from ar_wordsearch.video.preprocess import Settings, ink_mask
@@ -21,7 +20,10 @@ from ar_wordsearch.video.source import FramePacket
 
 from .background import BackgroundReader, DeliveryConfig
 from .controller import Controller
+from .fast_arabic import FastArabicReader
 from .fast_reader import FastReader
+from .lattice import find_lattice
+from .mixed import ARABIC_FONTS, MixedReader, best_per_script, solve_words
 from .page import (
     centered_cells,
     flatten_light,
@@ -49,6 +51,7 @@ READER_FLOOR = 0.001  # T4 laboratory value, not calibrated on camera video
 STABILITY = StabilityConfig(
     enter_motion_px=16.0, exit_motion_px=24.0, motion_reference_fps=18.0, max_motion_scale=1.25
 )
+MIN_INK = 0.006  # of a cell. The Arabic zero is only a dot.
 SAME_LETTERS = 0.7  # share of equal letters; different puzzles share about one in 26
 SAME_PAGE = 0.75  # share of the known letters that a partly hidden page must repeat
 MAX_OTHER = 0.04  # share of cells that may clearly show another letter
@@ -69,13 +72,25 @@ class GridDetector:
     when the page and the room differ in brightness. The adaptive method finds such pages, but
     near a hand it can return wrong corners, so a tracked page only uses Otsu. The last method
     enlarges the frame for puzzles whose outer letters almost touch it.
+
+    A page without a closed frame is found by the regular placement of its letters. White
+    letters on a dark page are searched in the inverted image. Every later stage then sees
+    dark letters on light paper, so only this class knows about the inversion.
     """
 
     def __init__(
         self, threshold: str = "auto", pose: Callable[[], np.ndarray | None] = lambda: None
     ) -> None:
-        single = ((threshold, 0.0), (threshold, 0.03))
-        auto = (("adaptive", 0.03), ("otsu", 0.0), ("adaptive", 0.0))
+        # Threshold or "lattice", enlargement of the frame, and whether the image is inverted.
+        single = ((threshold, 0.0, False), (threshold, 0.03, False))
+        auto = (
+            ("adaptive", 0.03, False),
+            ("lattice", 0.0, False),
+            ("lattice", 0.0, True),
+            ("otsu", 0.0, False),
+            ("adaptive", 0.0, False),
+            ("adaptive", 0.03, True),
+        )
         self._methods = auto if threshold == "auto" else single
         self._method = 0
         self._pose = pose  # of the previous frame, or None while searching
@@ -85,6 +100,8 @@ class GridDetector:
     def reset(self) -> None:
         self._follower = SheetFollower()
         self._frames = 0
+        self._inverted = False
+        self._shape: tuple[int, int] | None = None  # of a page that was found by its letters
         self._raw: np.ndarray | None = None
         self._gray: np.ndarray | None = None
         self.bend_px: float | None = None  # None if no printed frame was seen
@@ -101,6 +118,10 @@ class GridDetector:
         """Grayscale image of the flattened sheet with normalized light."""
         raw = cv2.cvtColor(packet.bgr, cv2.COLOR_BGR2GRAY)
         pose = self._pose()
+        if pose is None:
+            self._inverted = self._methods[self._method][2]
+        if self._inverted:
+            raw = cv2.bitwise_not(raw)
         self._frames += 1
         if pose is not None and self._frames % 2:
             sheet = self._follower.moved(pose)  # the bend changes slowly
@@ -123,8 +144,10 @@ class GridDetector:
         if self._raw is None or self._gray is not gray:
             raise ValueError("Expected the frame that was just prepared")
         searching = self._pose() is None
-        method, grow = self._methods[self._method] if searching else ("otsu", 0.0)
+        method, grow, _ = self._methods[self._method] if searching else ("otsu", 0.0, False)
         small = self._small(gray)
+        if method == "lattice" or (not searching and self._shape is not None):
+            return self._detect_letters(small.shape, gray.shape, searching)
         binary = ink_mask(self._small(self._raw), Settings(threshold=method))
         if searching and self._follower.sheet is not None:
             # Complete a printed frame that is partly hidden by a finger.
@@ -135,13 +158,29 @@ class GridDetector:
         hit = self._detect(small, binary, cell_size=CELL_PX)
         if hit is None or not all(8 <= n <= 16 for n in (hit.grid.rows, hit.grid.cols)):
             if searching:
-                self._method = (self._method + 1) % len(self._methods)
-                if self._method == 0:
-                    self._follower.next_choice()
+                self._next_method()
             return None
+        self._shape = None
         grid = hit.grid
         shape = grid.rows, grid.cols
         return adapt_grid_geometry(grid.H_g2f, shape, grid.cell_px, small.shape, gray.shape)
+
+    def _next_method(self) -> None:
+        self._method = (self._method + 1) % len(self._methods)
+        if self._method == 0:
+            self._follower.next_choice()
+
+    def _detect_letters(
+        self, small: tuple[int, int], full: tuple[int, int], searching: bool
+    ) -> Detection | None:
+        """Find the grid by its letters. A tracked page must keep its number of cells."""
+        found = find_lattice(ink_mask(self._small(self._raw), Settings(threshold="adaptive")))
+        if found is None or (not searching and found.shape != self._shape):
+            if searching:
+                self._next_method()
+            return None
+        self._shape = found.shape
+        return adapt_grid_geometry(found.cells_to_image(CELL_PX), found.shape, CELL_PX, small, full)
 
 
 @dataclass(frozen=True)
@@ -182,12 +221,21 @@ def choose_direction(ranked: Sequence[Orientation]) -> Orientation | None:
 
 
 class LetterReader:
-    """T3 letters in tracker axes, in the text direction that contains the most words."""
+    """T3 letters in tracker axes, in the text direction that contains the most words.
+
+    The word list tells the alphabet. A cell that stays unreadable with it, such as a digit or
+    an Arabic letter on an English page, is read again with the templates of all scripts.
+    """
 
     def __init__(self, words: Sequence[str]) -> None:
         self.words = tuple(dict.fromkeys(words))
         self.language = word_language(self.words)
-        self.reader = ArabicReader() if self.language == "ar" else FastReader()
+        self._all = MixedReader()
+        self.reader = {
+            "en": FastReader,
+            "ar": lambda: FastArabicReader(families=ARABIC_FONTS),
+            "mixed": lambda: self._all,
+        }[self.language]()
         self.reset()
 
     def reset(self) -> None:
@@ -195,7 +243,7 @@ class LetterReader:
         self._turns = 0
 
     def _count_exact(self, readings: np.ndarray) -> int:
-        return sum(result.status == "EXACT" for result in solve(readings, self.words))
+        return sum(result.status == "EXACT" for result in solve_words(readings, self.words))
 
     def read(self, grid: np.ndarray, track: int) -> np.ndarray | None:
         """Matrix of T3 cell readings, or None when the text direction is unclear.
@@ -206,7 +254,7 @@ class LetterReader:
         cell_px = CELL_PX * READER_SCALE
         size = shape[1] * cell_px, shape[0] * cell_px
         large = cv2.resize(grid, size, interpolation=cv2.INTER_CUBIC)
-        if self.language == "ar":
+        if self.language != "en":
             # Keep detached Arabic dots inside the original cell; do not recenter on its body.
             padded = large
             windows = [
@@ -230,8 +278,16 @@ class LetterReader:
             return np.rot90(best.readings, -best.turns_ccw)
         turns = self._turns
         # The image is turned upright, while every window keeps its row and column in the tracker.
-        upright = [turned_window(window, padded.shape, turns) for window in windows]
-        return self.reader.read(np.rot90(padded, turns), self._cells(upright, shape))
+        upright = self._cells([turned_window(w, padded.shape, turns) for w in windows], shape)
+        cells = self.reader.read(np.rot90(padded, turns), upright)
+        if self.language != "mixed":
+            plain = np.rot90(large, turns)
+            for index in np.argwhere([[not cell.valid for cell in row] for row in cells]):
+                row, col = map(int, index)
+                window = col * cell_px, row * cell_px, (col + 1) * cell_px, (row + 1) * cell_px
+                x, y, right, bottom = turned_window(window, large.shape, turns)
+                cells[row, col] = self._all.read_foreign(plain[y:bottom, x:right], self.language)
+        return cells
 
     @staticmethod
     def _cells(windows: Sequence[tuple], shape: tuple[int, int]) -> list[Region]:
@@ -271,7 +327,7 @@ class LetterFusion:
             ranked.remove(kept)
             ranked.insert(0, kept)
         support = sum(r.confidence for r in valid if r.char == ranked[0]) / len(readings)
-        candidates = tuple(Candidate(char, totals[char]) for char in ranked[:3])
+        candidates = best_per_script(Candidate(char, totals[char]) for char in ranked)
         return CellReading(candidates, max(READER_FLOOR, support))
 
     def __call__(self, readings: Sequence[np.ndarray]) -> Reading:
@@ -375,7 +431,11 @@ def empty_reading(grid: np.ndarray) -> Reading:
 
 
 def build_controller(
-    words: Sequence[str], executor: Executor, *, threshold: str = "auto", mirror: bool = False
+    words: Sequence[str],
+    executor: Executor,
+    *,
+    threshold: str = "auto",
+    mirror: bool = False,
 ) -> Controller:
     """Connect all stages. The executor should have one worker."""
     detector = GridDetector(threshold, lambda: session.last_matrix if session else None)
@@ -402,6 +462,7 @@ def build_controller(
         reader,
         same_page=check,
         stability=STABILITY,
+        clarity=ClarityConfig(min_ink_fraction=MIN_INK),
         session=SessionConfig(min_reader_confidence=READER_FLOOR, min_current_agreement=1.0),
     )
 
