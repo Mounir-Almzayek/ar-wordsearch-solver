@@ -1,0 +1,9 @@
+CAMERA
+PIXEL
+VISION
+شمس
+قمر
+كتاب
+2026
+ROBOT
+بحر

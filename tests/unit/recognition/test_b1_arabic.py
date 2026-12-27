@@ -55,13 +55,14 @@ def test_arabic_hud_draws_distinct_letters():
 def test_mixed_and_unsupported_word_lists(tmp_path):
     p = tmp_path / "words.txt"
     p.write_text("SUN\nMOON\nSKY\nSTAR\n\u0634\u0645\u0633", encoding="utf-8")
-    with pytest.raises(ValueError, match="one alphabet"):
-        load_words(p)
+    assert load_words(p)[-1] == "\u0634\u0645\u0633"  # one page can mix alphabets
     p.write_text(
         "\u0634\u0645\u0633\n\u0642\u0645\u0631\n\u0646\u062c\u0645\n\u0628\u062d\u0631\n\u0623\u0631\u0636",
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="Arabic letters"):
+    assert load_words(p)[-1] == "\u0627\u0631\u0636"  # alef with hamza is read as alef
+    p.write_text("SUN\nMOON\nSKY\nSTAR\nA-B", encoding="utf-8")
+    with pytest.raises(ValueError, match="letters or digits"):
         load_words(p)
 
 

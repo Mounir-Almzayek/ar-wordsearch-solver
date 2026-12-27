@@ -61,7 +61,7 @@ def test_loading_and_invalid_inputs(tmp_path):
     path.write_text("test")
     with pytest.raises(ValueError):
         load_words(path)
-    for grid in [[], [""], ["X", "YY"], ["A9"]]:
+    for grid in [[], [""], ["X", "YY"], ["A-"]]:
         with pytest.raises(ValueError):
             solve(grid, ["AAA"])
 
